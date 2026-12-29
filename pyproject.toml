@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "virtual-ai-learning-environment"
 version = "0.1.0"
-description = "A bounded text simulation for AI language practice and evaluation"
+description = "A research prototype for interactive AI learning in simulated environments"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []

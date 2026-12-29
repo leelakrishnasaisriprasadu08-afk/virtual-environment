@@ -1,0 +1,309 @@
+"""Online interaction-based reinforcement learning trainer for SensorimotorWorld."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import json
+from pathlib import Path
+import platform
+import time
+from typing import Any
+
+import torch
+
+from .baselines import ScriptedVisualPolicy
+from .curriculum import CurriculumController
+from .goals import GOAL_SCHEMA_VERSION
+from .learner import Learner
+from .world import ACTION_SCHEMA_VERSION, OBSERVATION_SCHEMA_VERSION, SensorimotorWorld
+
+
+def make_world_for_level(level: int):
+    """Instantiates the simulation world corresponding to curriculum level."""
+    if level == 1:
+        return SensorimotorWorld()
+    elif level == 2:
+        from .symbols_world import SymbolWorld
+        return SymbolWorld()
+    elif level == 3:
+        from .word_formation_world import WordWorld
+        return WordWorld()
+    else:
+        raise ValueError(f"Level {level} environment is not yet implemented.")
+
+
+@dataclass
+class TrainingMetrics:
+    episode: int
+    total_steps: int
+    train_reward: float
+    train_success: bool
+    rolling_success_rate: float
+    loss: float
+    policy_loss: float
+    value_loss: float
+    eval_success_rate: float | None
+    eval_mean_steps: float | None
+    elapsed_seconds: float
+
+
+@dataclass
+class RunManifest:
+    learner_name: str
+    goal_conditioned: bool
+    goal_schema_version: str
+    observation_schema_version: str
+    action_schema_version: str
+    initialization_seed: int
+    total_episodes: int
+    total_steps: int
+    train_seeds_range: tuple[int, int]
+    validation_seeds_range: tuple[int, int]
+    eval_seeds_range: tuple[int, int]
+    hardware: str
+    python_version: str
+    final_train_success_rate: float
+    final_eval_success_rate: float
+    checkpoint_path: str
+    history: list[dict[str, Any]]
+
+
+class WorldTrainer:
+    """Orchestrates interaction-generated training of the from-scratch neural learner."""
+
+    def __init__(
+        self,
+        level: int = 1,
+        learner: Learner | None = None,
+        world: Any | None = None,
+        checkpoint_dir: str | Path = "checkpoints",
+        learning_rate: float = 5e-4,
+        gamma: float = 0.95,
+        load_existing_checkpoint: bool = False,
+        goal_conditioned: bool = False,
+        initialization_seed: int = 0,
+    ) -> None:
+        self.level = level
+        self.world = world or make_world_for_level(level)
+        self.goal_conditioned = goal_conditioned
+        self.initialization_seed = initialization_seed
+        if goal_conditioned and level == 3:
+            raise ValueError(
+                "Goal schema v1 supports Levels 1-2 only; define an observable "
+                "sequence-progress goal before conditioning Level 3."
+            )
+        if learner is None:
+            torch.manual_seed(initialization_seed)
+            self.learner = Learner(
+                learning_rate=learning_rate,
+                gamma=gamma,
+                goal_conditioned=goal_conditioned,
+            )
+        else:
+            if learner.goal_conditioned != goal_conditioned:
+                raise ValueError(
+                    "Trainer and learner goal-conditioning settings must match."
+                )
+            self.learner = learner
+        self.checkpoint_dir = Path(checkpoint_dir).expanduser()
+        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+        if load_existing_checkpoint:
+            best_ckpt = self.checkpoint_dir / "best_model.pt"
+            if best_ckpt.exists():
+                self.learner.load_checkpoint(best_ckpt)
+
+    def train(
+        self,
+        episodes: int = 100,
+        eval_interval: int = 20,
+        eval_episodes: int = 10,
+        train_seed_start: int = 100,
+        eval_seed_start: int = 1000,
+        test_seed_start: int | None = None,
+        verbose: bool = True,
+        record_curriculum: bool = True,
+        batch_episodes: int = 1,
+    ) -> RunManifest:
+        """Trains the learner from scratch via interaction on procedural world seeds."""
+        if episodes <= 0 or eval_interval <= 0 or eval_episodes <= 0:
+            raise ValueError("Episodes, evaluation interval, and evaluation episodes must be positive.")
+        if batch_episodes <= 0:
+            raise ValueError("batch_episodes must be positive.")
+        if train_seed_start < 0 or eval_seed_start < 0:
+            raise ValueError("Training and validation seeds must be non-negative.")
+        if test_seed_start is None:
+            test_seed_start = eval_seed_start + eval_episodes
+        if test_seed_start < 0:
+            raise ValueError("Test seed start must be non-negative.")
+        train_seeds = set(range(train_seed_start + 1, train_seed_start + episodes + 1))
+        validation_seeds = set(range(eval_seed_start, eval_seed_start + eval_episodes))
+        test_seeds = set(range(test_seed_start, test_seed_start + eval_episodes))
+        if (
+            train_seeds & validation_seeds
+            or train_seeds & test_seeds
+            or validation_seeds & test_seeds
+        ):
+            raise ValueError("Training, validation, and final test seed ranges must not overlap.")
+
+        history: list[TrainingMetrics] = []
+        recent_successes: list[int] = []
+        best_eval_rate = -1.0
+        start_time = time.perf_counter()
+        total_steps = 0
+        last_loss_info: dict[str, float] = {
+            "total_loss": 0.0,
+            "policy_loss": 0.0,
+            "value_loss": 0.0,
+        }
+
+        best_checkpoint_path = self.checkpoint_dir / "best_model.pt"
+
+        if verbose:
+            print(f"=== Starting Training from Scratch ({episodes} episodes) ===")
+            print(f"Hardware: {platform.processor() or 'CPU'} | Device: {self.learner.device}")
+            print(f"Checkpoints: {self.checkpoint_dir.resolve()}\n")
+
+        for ep in range(1, episodes + 1):
+            seed = train_seed_start + ep
+            obs = self.world.reset(seed=seed)
+            done = False
+            ep_reward = 0.0
+
+            while not done:
+                action = self.learner.act(obs, record=True, deterministic=False)
+                obs, reward, done, info = self.world.step(action)
+                self.learner.record_feedback(reward, done)
+                ep_reward += reward
+                total_steps += 1
+                if done:
+                    break
+
+            success = bool(info.get("success", False))
+            recent_successes.append(1 if success else 0)
+            if len(recent_successes) > 30:
+                recent_successes.pop(0)
+            rolling_rate = sum(recent_successes) / len(recent_successes)
+
+            # Update weights via policy gradient backpropagation
+            if ep % batch_episodes == 0 or ep == episodes:
+                loss_info = self.learner.update()
+            else:
+                loss_info = last_loss_info
+
+            last_loss_info = loss_info
+
+            eval_rate = None
+            eval_steps = None
+            # Use validation seeds for checkpoint selection; final test seeds stay untouched.
+            if ep % eval_interval == 0 or ep == episodes:
+                eval_rate, eval_steps = self.evaluate(
+                    num_episodes=eval_episodes, seed_start=eval_seed_start
+                )
+                if eval_rate > best_eval_rate:
+                    best_eval_rate = eval_rate
+                    self.learner.save_checkpoint(
+                        best_checkpoint_path,
+                        metadata={
+                            "episode": ep,
+                            "eval_success_rate": eval_rate,
+                            "eval_mean_steps": eval_steps,
+                        },
+                    )
+
+            metric = TrainingMetrics(
+                episode=ep,
+                total_steps=total_steps,
+                train_reward=ep_reward,
+                train_success=success,
+                rolling_success_rate=rolling_rate,
+                loss=loss_info.get("total_loss", 0.0),
+                policy_loss=loss_info.get("policy_loss", 0.0),
+                value_loss=loss_info.get("value_loss", 0.0),
+                eval_success_rate=eval_rate,
+                eval_mean_steps=eval_steps,
+                elapsed_seconds=time.perf_counter() - start_time,
+            )
+            history.append(metric)
+
+            if verbose and (ep % eval_interval == 0 or ep == episodes or ep == 1):
+                eval_str = f"| Validation: {eval_rate:.1%}" if eval_rate is not None else ""
+                print(
+                    f"Ep {ep:3d}/{episodes} | Steps: {total_steps:5d} | "
+                    f"Rolling Train: {rolling_rate:.1%} | Loss: {metric.loss:.4f} {eval_str}"
+                )
+
+        final_checkpoint_path = self.checkpoint_dir / "final_model.pt"
+        self.learner.save_checkpoint(
+            final_checkpoint_path,
+            metadata={"total_episodes": episodes, "total_steps": total_steps},
+        )
+
+        self.learner.load_checkpoint(best_checkpoint_path)
+        final_eval_rate, _ = self.evaluate(
+            num_episodes=eval_episodes,
+            seed_start=test_seed_start,
+        )
+
+        manifest = RunManifest(
+            learner_name=self.learner.name,
+            goal_conditioned=self.goal_conditioned,
+            goal_schema_version=GOAL_SCHEMA_VERSION,
+            observation_schema_version=OBSERVATION_SCHEMA_VERSION,
+            action_schema_version=ACTION_SCHEMA_VERSION,
+            initialization_seed=self.initialization_seed,
+            total_episodes=episodes,
+            total_steps=total_steps,
+            train_seeds_range=(train_seed_start + 1, train_seed_start + episodes),
+            validation_seeds_range=(
+                eval_seed_start,
+                eval_seed_start + eval_episodes - 1,
+            ),
+            eval_seeds_range=(
+                test_seed_start,
+                test_seed_start + eval_episodes - 1,
+            ),
+            hardware=f"{platform.system()} {platform.machine()}",
+            python_version=platform.python_version(),
+            final_train_success_rate=rolling_rate,
+            final_eval_success_rate=final_eval_rate,
+            checkpoint_path=str(best_checkpoint_path.resolve()),
+            history=[asdict(m) for m in history],
+        )
+
+        manifest_path = self.checkpoint_dir / "run_manifest.json"
+        manifest_path.write_text(json.dumps(asdict(manifest), indent=2), encoding="utf-8")
+        if verbose:
+            print(f"\nTraining Complete. Run manifest saved to: {manifest_path.resolve()}")
+            print(f"Final Held-Out Success Rate: {final_eval_rate:.1%}")
+
+        if record_curriculum:
+            ctrl = CurriculumController(state_file=self.checkpoint_dir / "curriculum_state.json")
+            passed, gate_msg = ctrl.record_evaluation(self.level, final_eval_rate)
+            if verbose:
+                print(f"[Curriculum Gate] {gate_msg}")
+
+        return manifest
+
+    def evaluate(self, num_episodes: int = 10, seed_start: int = 1000) -> tuple[float, float]:
+        """Runs deterministic evaluation across held-out seeds."""
+        successes = 0
+        total_steps = 0
+        for i in range(num_episodes):
+            seed = seed_start + i
+            obs = self.world.reset(seed=seed)
+            done = False
+            steps = 0
+            while not done:
+                action = self.learner.act(obs, record=False, deterministic=True)
+                obs, _, done, info = self.world.step(action)
+                steps += 1
+                if done:
+                    break
+            if info.get("success", False):
+                successes += 1
+            total_steps += steps
+
+        success_rate = successes / num_episodes if num_episodes else 0.0
+        mean_steps = total_steps / num_episodes if num_episodes else 0.0
+        return success_rate, mean_steps

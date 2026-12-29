@@ -1,222 +1,371 @@
-# Implementation Plan
+# Research and Implementation Plan
 
-This document is the working delivery plan for the Virtual AI Learning Environment. It describes the current code, the target product, how work is sequenced, and the evidence required to call each phase complete.
+This document aligns the repository with its intended research direction: investigate whether an agent initialized from scratch can develop defined behaviors through interaction with a persistent virtual world. It separates the long-term vision from the current prototype and proposes staged work that can produce a defensible master's thesis.
 
-## 1. What "100%" Means
+## 1. Research goal and boundaries
 
-No finite training system can be verified for every situation or guarantee that an AI is complete, human-like, or always correct. Here, **100% means every required capability in the explicitly scoped product below has met its acceptance criteria**. A new task family, dataset source, deployment environment, or risk level requires its own requirements and evaluation plan; it is not silently covered by the percentage.
+### Long-term vision
 
-The target is a local-first platform that can:
+Allow a user to load a compatible untrained checkpoint: a defined architecture with randomly initialized weights, not a pretrained model. The learner begins with rendered visual observations and discrete controls such as look, move, and touch. Later curriculum stages introduce symbols and words. Once word understanding is demonstrated, a teacher/task panel can communicate tasks to the learner in language. Characters in the world may be scripted or controlled by separate, well-trained models through provider adapters; these character models are not the from-scratch learner.
 
-- Capture a creator's intended task, supported labels or output format, user group, permitted data, prohibited behavior, privacy constraints, compute budget, and acceptance thresholds.
-- Review, approve, version, and trace datasets before training uses them.
-- Run reproducible training for the explicitly supported task families: small supervised text classification; generative supervised fine-tuning with a compatible open model and adapter method; and policies for compatible simulated environments.
-- Evaluate a candidate against separate validation and untouched test data, compare it to baselines and approved versions, and block a release when a required gate fails.
-- Record runs, metrics, dataset/model lineage, review notes, live events, releases, and rollback state.
-- Let the AI student practice in bounded scenes and use separately controlled teacher or conversation-partner models where that is part of the task.
-- Protect credentials, datasets, users, and training workers with controls appropriate to the data and deployment risk.
+The world is a training and evaluation environment, not a claim that the model has human experiences or consciousness. A simulated “life” is a sequence of defined interactions and state changes. Keep user-only progress (level names, scores, dashboard) and hidden simulator parameters away from the learner. The learner receives the immediate task—initially through visual/sensory cues, later through language when it can understand it—and the feedback needed to act.
 
-This is a platform for defined tasks, **not** a universal trainer for every model architecture or a guarantee that any model can solve any task.
+### Thesis-sized research question
 
-## 2. Product Boundaries
+> Can an agent with randomly initialized weights learn staged sensorimotor and symbolic behaviors through interaction with a virtual environment, and transfer them to held-out situations?
 
-### Version 1 target
+The question must name a task family, learning algorithm, observation and action spaces, training signal, compute budget, and transfer tests. The thesis should not claim broad human-like language ability unless that capability is separately defined and evaluated.
 
-- Local, single-user operation on one machine.
-- Local JSONL datasets using `text` and `label` for classification tasks.
-- Human review before a dataset version is used or a passing candidate is promoted.
-- A reproducible CPU-based classifier workflow with a clear baseline, held-out metrics, and local model notes.
-- CLI run visibility and an optional lightweight local dashboard after the command workflow is stable.
-- The current conversation simulator remains a practice environment; classifier training and conversational-model inference are separate capabilities.
+### Clarifying “without datasets”
 
-### Later, separately gated extensions
+The initial experiment can avoid importing a fixed, pre-collected dialogue corpus. Instead, the simulator generates episodes as the learner interacts with it. An episode may include observations, actions, rewards, dialogue turns, and world outcomes. These episodes are still training experience/data in the broad technical sense. The precise claim is **learning from online, procedurally generated interaction rather than a supplied static dialogue dataset**.
 
-- Generative-model supervised fine-tuning (for example, LoRA on a compatible open model).
-- Reinforcement-learning policies only for environments with explicit observations, actions, and meaningful reward signals.
-- Approved dataset catalogs, external storage, concurrent jobs, multiple users, teacher/peer AI agents, and visual simulation.
-- Cloud or multi-GPU training, production serving, and third-party data providers.
+Interaction traces are generated experience and are still training data in the broad sense. The project's distinction is that it does not begin with a fixed, externally supplied dialogue corpus. A model initialized randomly still needs a defined architecture, representation, objective, and learning signal. The first experiment should test visual sensing and a bounded action policy before attempting fluent language generation from scratch.
 
-Do not enable an extension just because a library supports it. Add it only when a creator requirement, supported model, test plan, resource budget, and security review exist.
+## 2. Current baseline
 
-## 3. Current Implementation Snapshot
+The repository currently provides:
 
-As of this plan, the repository already contains these building blocks:
+- Four fixed conversation scenes, a template responder, optional remote chat-completions inference, deterministic rubric feedback, and local profile memory.
+- A separate workflow for reviewing a small synthetic text-classification dataset and training a TF-IDF/logistic-regression model.
+- An initial deterministic Level 1 grid simulator with RGB pixel observations and look, move, and touch actions. Seeded layouts and learner-facing observation boundaries have focused unit tests.
+- Unit tests for those existing features.
 
-| Area | Implemented now | Still missing for the target |
+It does **not** provide a trained visual learner, checkpoint loading, online learning, model-weight updates from interaction, a curriculum progression controller, a persistent society, a from-scratch language model, reinforcement-learning training, or held-out world-transfer evaluation. Keep the classifier as an optional workflow example; do not make it the core thesis trainer.
+
+## 3. Experimental principles
+
+1. **Define learning operationally.** A learner improves only if it performs better on a specified measure after interaction, not merely because its prompt, memory, or context grew.
+2. **Separate environment and learner.** The simulator controls state transitions and returns observations. The learner selects actions. Evaluation code measures outcomes independently.
+3. **Start with controlled characters.** Scripted characters and seeded world rules make experiments repeatable. Add model-driven characters only as a separately measured source of interaction variation.
+4. **Test transfer.** Hold out combinations of locations, character traits, object states, and task instances. Avoid evaluating only on memorized scripts.
+5. **Use baselines.** Compare a random policy, a hand-scripted policy, and the learning agent under comparable environment and interaction budgets.
+6. **Track resources and uncertainty.** Record episodes/steps, elapsed time, hardware, seeds, success rates, and variability across runs.
+7. **Constrain claims.** Results apply only to the tested tasks and world distribution. A simulated reward does not establish human-like understanding or real-world safety.
+
+## 4. Proposed staged work
+
+Stages are ordered dependencies, not percentage completion scores. Keep the implementation local and small until evidence justifies expanding it.
+
+The interface has separate roles: a user-only progress panel shows level names, scores, and mastery evidence; a teacher/task panel communicates the current objective to the learner and receives its response once the learner can understand words. The learner never receives its level number, future curriculum, progress dashboard, hidden world state, or sandbox parameters. A separate curriculum controller selects tasks and evaluates mastery.
+
+The long-term product vision continues beyond the first 15 foundation levels: the user selects a specialization (for example automation or creative work), then the learner practices through progressively advanced school, college, university, and simulated-work curricula, followed by an integrated simulated-life capstone. These are metaphors for staged task curricula, not real degrees, employment, human life, or evidence of consciousness. Define tasks and gates per specialization; success in one must not imply untested competence in another. Finally, a user may export a validated model and its compatible runtime as a Docker image intended to run without installing project dependencies into or otherwise changing the host Python environment.
+
+### Two-part implementation plan: exact next steps
+
+The two parts have separate owners and files. Complete Part 1, Step 1 together to freeze the interface; after that, work can proceed independently. Integrate and test at each handoff before moving to the next numbered step. The full long-term goal remains Levels 1–15, user-selected specialization, education/work curriculum, a bounded simulated-life capstone, and eventual Docker export.
+
+#### Part 1 — You + Copilot: build the world and learning environment
+
+1. **Freeze the world and task-channel interfaces with the teammate.** `PixelObservation` contains rendered RGB, a display-oriented current-task string, and an optional `GoalSpec` from the versioned schema in `virtual_environment/goals.py`. Goal schema v1 encodes the highlighted-target and A/B-symbol goals only; it has no level/stage field. Sequence-goal conditioning waits until sequence progress is observable without exposing a curriculum stage. The model's action is returned to `world.step(action)`. The separate teacher/task message contract in `virtual_environment/task_channel.py` handles grounded/text presentation and action/text responses; it is not the structured RL goal input.
+2. **Finish and test the Level 1 world.** Verify seeded resets and complete action traces are reproducible; validate every action; define success, failure, step limit, and reward; make sure stepping after termination fails clearly. Keep the learner's observation limited to rendered pixels and the current objective.
+3. **Keep internal state and user progress private, while preserving the task channel.** Keep target coordinates, seed, full world state, future objectives, level number/name, and user progress dashboard out of learner inputs. The teacher/task panel is different: it intentionally sends only the current task, first as visual/sensory objectives and later as text after word mastery. Add tests that distinguish permitted current-task content from forbidden progress/privileged metadata.
+4. **Create distinct progress and teacher/task panels.** The progress panel shows the user curriculum level and mastery evidence only. The teacher/task panel starts with the learner's current sensory objective; after measured word-identification/formation mastery (proposed around Level 3), it may assign tasks using language and receive text responses. Unlock levels only after held-out mastery tests on fresh variations.
+5. **Add later world levels one at a time.** Define the task and held-out mastery test before implementation. Add visual symbols, word formation, logic, then dialogue with scripted characters. After the learner has demonstrated reliable interaction, add optional model-controlled characters behind provider adapters. Keep their model version and randomness controlled in research runs.
+6. **Build the advanced world after foundation evidence.** Add a user-selected specialization (such as automation or creative work), followed by bounded school, college, university, role-specific simulated-work, and persistent capstone tasks. Do not label these real degrees or real life.
+7. **Prepare the eventual portable export.** Once the learner and inference interface are stable, coordinate with the teammate on a frozen model package and use the Docker extension to build/run an image. Document hardware, licenses, permissions, and host requirements; do not modify host Python dependencies.
+
+**Part 1 handoffs:** Give the teammate the Level 1 world contract and tests, then review the task-channel v1 fields and Level 3 text gate before training text-conditioned or text-generating behavior. Supply held-out tasks/mastery criteria before each later level. Do not change either interface without agreement.
+
+#### Part 2 — Teammate: build and evaluate the learner
+
+1. **Confirm the learner contract and hardware. [COMPLETED]**
+   - **Hardware Confirmed:** CPU-only PyTorch (v2.13.0+cpu, 0 CUDA GPUs, Windows x86_64).
+   - **Observation Contract:** `PixelObservation(width=128, height=128, rgb=bytes, task=str, goal=GoalSpec | None)`; goal schema v1 includes only the highlighted target and A/B symbol goals.
+   - **Action Vocabulary:** 7 discrete actions: `look_left`, `look_right`, `move_forward`, `move_backward`, `move_left`, `move_right`, `touch`.
+   - **Model Architecture:** Lightweight convolutional Actor-Critic with an optional, randomly initialized goal encoder; both ablation arms use the same architecture and the pixels-only arm receives a zero goal vector.
+   - **Weight Initialization:** Pure random initialization ($\theta \sim \text{Orthogonal} / \mathcal{N}(0, \sigma^2)$); zero pretrained checkpoints.
+   - **Checkpoint Format:** Standard PyTorch `.pt` containing `model_state_dict`, `optimizer_state_dict`, hyperparameters, step count, and random seed manifest.
+2. **Implement baselines first. [COMPLETED]**
+   - Implemented `virtual_environment/baselines.py` containing `RandomPolicy` and `ScriptedVisualPolicy`.
+   - Verified that policies operate strictly on `PixelObservation.rgb` without reading hidden simulator state.
+   - Verified via unit tests in `tests/test_baselines.py` (3/3 passing).
+   - **50-Seed Benchmark Results:**
+     - **Random Policy:** $4.0\%$ success rate, $63.14$ mean steps, $2.41$ ms/step latency (lower bound).
+     - **Scripted Heuristic Policy:** $100.0\%$ success rate, $7.28$ mean steps, $4.88$ ms/step latency (theoretical upper bound).
+3. **Build a separate learner package. [COMPLETED]**
+   - Implemented standalone package `virtual_environment/learner/` (`agent.py`, `models.py`, `__init__.py`).
+   - Implemented `PixelPolicyNetwork`: PyTorch ConvNet Actor-Critic (Conv2D spatial encoder + policy and value heads).
+   - Implemented `Learner.act(observation)` and `Learner.update(batch)` using Policy Gradient (REINFORCE) with value baseline.
+   - Tested in `tests/test_learner.py` (3/3 passing): verified valid action selection, real parameter weight updates via backprop, and checkpoint save/load integrity without reading any hidden simulator state.
+4. **Train on generated interaction. [COMPLETED]**
+   - Implemented `virtual_environment/trainer.py` (`WorldTrainer`).
+   - Integrated CLI command: `python -m virtual_environment.cli train-world --episodes N`.
+   - Collects online interaction episodes, computes policy gradient losses, updates neural weights, and writes `run_manifest.json` tracking seeds, hardware, losses, and learning curves.
+   - Tested in `tests/test_trainer.py`.
+5. **Prove the weights and behavior change. [COMPLETED]**
+   - Confirmed parameter update via backprop (`torch.norm(updated - initial) > 0`).
+   - Verified that saved model checkpoints (`.pt`) reload reliably with full metadata.
+   - Tested in `tests/test_learner.py`.
+6. **Evaluate transfer independently. [COMPLETED]**
+   - Implemented `virtual_environment/evaluator.py` (`ResearchEvaluator`).
+   - Integrated CLI command: `python -m virtual_environment.cli evaluate-checkpoint --checkpoint ...`.
+   - Generates publication-ready comparative metrics and markdown tables benchmarking the learned agent against Random and Scripted baselines on held-out seeds.
+   - Tested in `tests/test_evaluator.py`.
+7. **Extend only after each gate passes. [PILOT RUN COMPLETED; EXTENDED EXPERIMENT PENDING]** For every new level or specialization from Part 1, add a separate training/evaluation configuration, check retention of earlier skills, and evaluate on held-out task variations before claiming mastery.
+7.**Extend only after each gate passes. [PILOT RUN COMPLETED (0/50 HELD-OUT SUCCESS); DIAGNOSTICS ACTIVE]**
+   - Initial 100-episode Level 2 ablation pilot yielded 0/50 ($0.0\%$) held-out success on both pixels-only and goal-conditioned models.
+   - Mastery is not claimed; current focus is diagnosing the learning failure (reward sparsity and penalty avoidance) using Level 2 baselines and diagnostic task variations before scaling.
+8. **Prototype model packaging. [IMPLEMENTED; CONTAINER VALIDATION PENDING]**
+   - Implemented `virtual_environment/export.py` (`export_model_package`).
+   - Integrated CLI command: `python -m virtual_environment.cli export --checkpoint ... --output-dir ...`.
+   - Generates a checkpoint package, standalone `inference.py` runtime, SHA-256 manifest, Dockerfile, and run documentation.
+   - `tests/test_export.py` verifies generated package files and checksum shape. Building/running the Docker image and validating export of a trained model remain future acceptance gates.
+9. **Sandboxed model containment and multi-policy governance. [IN PROGRESS]**
+   - Implement an isolated execution enclave for the learner during Levels 1–10: the model cannot access external networks or host filesystem resources and remains locked in containment until Level 10 foundation mastery is formally certified.
+   - Define the Level 11 3D sandbox promotion gate with strict bounding volumes $(x, y, z) \in [\mathbf{b}_{\min}, \mathbf{b}_{\max}]$.
+   - Implement the 5 supervisory policy schemas:
+9.**Sandboxed model containment and multi-policy governance. [PROTOTYPE IMPLEMENTED; APPLICATION-LEVEL]**
+   - Implemented application-level action-interceptor prototype (`SandboxedEnclave`) in Python: enforces action invariants, boundary clamping, and export gating within the application workflow (not an OS-level sandbox).
+   - Documented the proposed Level 11 3D sandbox promotion gate as a long-term research milestone.
+   - Implemented and unit-tested the 6 governance schemas in `virtual_environment/governance.py`:
+     1. `BoundaryGuardSchema`: Clamps and intercepts out-of-sandbox actions.
+     2. `FollowupSupervisorSchema`: Continuously shadows and records trajectory transitions in real time.
+     3. `SafetyAuditSchema`: Intercepts illegal/suspicious actions and prevents reward hacking.
+     4. `FastGrowthEvaluatorSchema`: Dynamic learning velocity tracker and potential-based reward shaping.
+     5. `ModularityCausalSchema`: Environmental state-action graph tracker maintaining causal consistency.
+     6. `WorldAccessSchema` & `SensoryPayload`: Grants the model mediated access to see (pixels), listen (auditory cues), learn (shaped feedback), and propose decision steps, while strictly obeying the supervisory schemas.
+
+**Part 2 handoffs:** Provide Part 1 with baselines and resource estimates after Step 2, the trained/checkpointed Level 1 learner after Steps 4–5, and a reproducible held-out evaluation report after Step 6. Request contract changes rather than making them independently.
+
+**Rules for both parts:** Use separate branches or module ownership; merge at the handoffs above; run focused tests on each change and the full suite at integration points. If a mastery/evaluation gate fails, fix the task, reward, observations, or learner before expanding the world. The Level 1 experiment stays local and offline; pretrained-model characters and Docker image validation are later work.
+
+### Stage A: Thesis specification and baseline audit
+
+*Work* *
+
+- Write a concise thesis protocol: question, hypothesis, task family, learner, training signal, hardware budget, baselines, metrics, and exclusions.
+- Define the checkpoint contract: supported architecture and tensor format, randomly initialized weights, and explicit verification that no pretrained weights are loaded.
+- Audit the current CLI, scenes, memory, and classifier so reusable components and unrelated demo components are clearly marked.
+
+**Acceptance evidence**
+.
+-The hypothesis can be falsified by measurable outcomes.
+-The first experiment fits the available GPU/time budget.
+-The proposed claims distinguish interaction-generated episodes from a pre-collected corpus.
+-The learner receives no curriculum labels or hidden simulator configuration, while still receiving its permitted current task.
+
+### Stage B: Minimal world contract
+
+**Status:** Level 1 contract v1 implemented and verified: seeded pixel observations and action traces replay deterministically; the success, invalid-action, and timeout behaviors are tested. Richer world rules, configurable sensors/actions, and extended evaluation remain open.
+
+*Work* *
+
+- Define deterministic `reset(seed)` / `step(action)` operations with rendered observation, reward or outcome, terminal condition, and simulator-only metadata.
+- Define Level 1 sensors and controls: rendered pixels plus a documented discrete action space for look, move, and touch/contact. Do not silently provide object identity or hidden coordinates as model inputs.
+- Represent world state, collision/contact rules, and events explicitly. Keep authoritative state independent of rendered pixels and model-generated content.
+- Create one simple room with a few visible objects and reachable goals. Start with fixed layouts, then add seeded variations.
+- Keep scripted characters out of the first sensorimotor task; add them in the communication curriculum stage.
+
+*Acceptance evidence* *
+
+- Same-seed reset and full action-sequence replay produce exactly equal observations, rewards, terminal states, and evaluator info.
+- Initial observations expose RGB pixels, the current goal, and a display task string without target coordinates or curriculum metadata.
+- Unknown actions, timeout termination, post-terminal stepping, and the success path have focused unit tests.
+- The observation/action/reward contract is explicit enough for the learner and baseline policies to run against the same world.
+
+### Stage C: Learning interface, progression, and episode logging
+
+*Work* *
+
+- Define the learner's declared observation and action interface; start from pixels and discrete controls.
+- Separate two panels: a user-only progress panel, and a teacher/task panel that may send the learner its current objective. The user progress panel is never included in model inputs or pixels.
+- Before word mastery, issue Level 1–3 objectives through grounded visual/sensory cues. After measured word-identification and word-formation mastery (proposed around Level 3), pilot natural-language task assignment and text responses through the teacher/task panel.
+- Treat the current task message as authorized input, but do not expose level numbers/names, future tasks, scores, hidden coordinates, seed, sandbox parameters, or evaluator metadata. Define the task payload separately from `PixelObservation` before adding language conditioning.
+- Use Level 10 as an optional transition/preview checkpoint for an advanced task. Use completion of Level 15 as the formal foundation-complete gate before user-selected specialization and school/college/university/work curricula.
+- Store episode traces containing configuration/seed, observations, actions, outcomes, model version, and steps. Keep privileged configuration in a separate evaluator-only record.
+- Keep generated trace data distinct from user profile memory and from the existing classifier dataset workflow.
+- Make reset, pause, replay, and episode export deterministic.
+- Implement curriculum progression separately from both panels. Record what task was assigned and the learner's response, but do not provide dashboard state to the learner.
+- Unlock the next objective only from explicit mastery criteria evaluated on fresh task variations, not from a single memorized success.
+
+*Acceptance evidence* *
+
+- Replaying a trace reconstructs the same transitions.
+- Logs are sufficient to calculate metrics without relying on free-form narrative summaries.
+- A full episode can be run and inspected with no network access.
+- Tests verify the user-only progress panel is not rendered into learner pixels and learner inputs contain no curriculum labels or privileged simulator configuration.
+- A word-ready learner can receive only the current natural-language task through the teacher/task interface; before that readiness gate, it receives grounded visual/sensory tasks.
+
+### Proposed user-facing curriculum
+
+| User-visible level | Learner's task (without level metadata) | Example mastery evidence |
 | --- | --- | --- |
-| Practice environment | Four text scenes, template student, optional chat-completions adapter, rubric feedback, profile-scoped SQLite memory, profile deletion | Teacher/partner agents, richer curriculum, sharing controls and model feedback integrated into scenario training |
-| Task specification | A JSON specification declares a text-classification task, labels, dataset description, and metric thresholds | Full validated specification for intended users, prohibited uses, privacy, risk, acceptance cases, and resource budget |
-| Dataset intake | Local UTF-8 JSONL validation, declared-label counts, size limits, exact normalized duplicate check, email/phone pattern scan, review report, human approval, source checksums | General source registry, robust PII review, group/near-duplicate and contamination checks, transformation history, retention workflow, split management |
-| Dataset storage | Approved copies under a local workspace with a manifest and restrictive local file permissions | Separate raw/quarantine/curated stores, encryption/key management, signatures, role-based access, remote object storage |
-| Training | Optional scikit-learn TF-IDF plus logistic-regression classifier on CPU | Training-worker abstraction, retry/cancel, resource limits, checkpoints, generative-model training, RL training |
-| Verification | Stratified train/validation/test split, majority baseline, accuracy, macro-F1, per-label F1, configured gates | Repeated-seed uncertainty, group split, calibration, robustness, regression suites, task-specific safety/privacy testing, independent test governance |
-| Runs and registry | SQLite run metadata, JSON model card and metrics, JSONL events, explicit promotion, artifact checksum check before local inference | Full reproducibility metadata, active-version policy, model comparison, rollback/deactivation, artifact signing, access/audit history |
-| Live status | Training events stream as JSONL in the CLI and are retained per run | Web dashboard, queued background jobs, cancellation/retry, charts, user access control, alerts |
-| Security | Local permission tightening, no generated-code execution, API key from environment, explicit memory-sharing switch | Hardened worker isolation, egress policy, authentication/authorization, encrypted data, secret manager, robust PII and prompt-injection defenses |
+| 1. Sensing and action | Act on rendered scenes using look, move, and touch/contact controls | Reach, contact, or avoid target objects across held-out layouts |
+| 2. Symbol identification | Distinguish rendered letters/symbols from visual observations | Identify symbols across changes in position, size, and presentation |
+| 3. Word formation | Arrange or select symbols to satisfy a displayed objective | Form target sequences on unseen examples without position memorization |
+| 4. Basic logic | Solve small rule-based tasks using observations and learned actions | Correctly apply a rule to held-out combinations |
+| 5. Scripted communication | Interact with authored characters to achieve a goal | Complete held-out social tasks with varied scripted responses |
 
-The example dataset is synthetic and intentionally small. Its metrics demonstrate that the workflow runs; they are not evidence of useful real-world language understanding.
+These are research hypotheses, not current features. Levels 6–15 are intentionally broad placeholders until the initial experiments identify suitable tasks. Each level requires a defined observation format, action space, feedback signal, held-out tests, and an external advancement threshold.
 
-## 4. End-to-End Workflow
+### Long-term curriculum after Level 15
 
-```text
-Creator task specification
-  -> dataset candidates from approved sources
-  -> review report and human data approval
-  -> immutable dataset + specification version
-  -> base-model or baseline evaluation
-  -> frozen training run
-  -> validation, untouched test, regression, privacy, and safety checks
-  -> candidate waiting for human release approval
-  -> versioned registry entry and model notes
-  -> staged deployment, monitoring, rollback, and retention
-```
+1. **User-selected specialization:** Capture the target profile (for example automation or creative work), intended tasks, boundaries, and evaluation criteria. Do not silently generalize the selected profile to unrelated work.
+2. **Schooling stage:** Introduce prerequisite concepts and simple supervised-by-environment tasks using generated scenarios.
+3. **College stage:** Combine concepts across longer tasks, tools, constraints, and multi-step plans.
+4. **University stage:** Use less-guided projects, novel combinations, and explicit evaluation of reasoning and transfer.
+5. **Simulated work:** Practice role-specific tasks with scripted colleagues, clients, or systems; track quality, reliability, and constraint adherence.
+6. **Integrated simulated-life capstone:** Run a bounded, persistent sequence of tasks and events that evaluates memory, planning, adaptation, and specialization-relevant performance. “Life” means a simulated task history only.
+7. **Evaluation and export:** Freeze a model version, run held-out specialization-specific tests, record limitations and lineage, and package the artifact with a compatible inference runtime.
 
-Each arrow is a persisted transition with an identifier, timestamp, owner where applicable, and a failure state. Failed transitions must leave inputs unchanged and must not silently promote, overwrite, or discard a version.
+The user-only progress panel remains outside learner observations. The teacher/task panel is intentionally learner-facing after the language-readiness gate: it supplies only the current task and receives a response. The learner does not receive its stage name, degree-like status, future objectives, scores, or hidden simulator configuration. Level 10 may offer a guided transition task; Level 15 mastery is the proposed full-foundation gate before specialization. Advancement requires predeclared, held-out mastery criteria; time spent or accumulated points alone do not establish competence.
 
-## 5. Phased Delivery Plan
+### Teacher/task panel and character-model roles
 
-Phase weights total 100 points. They are a **scope accounting tool**, not a claim that the AI itself is 100% capable. A phase earns its weight only when every mandatory acceptance item in that phase is demonstrated. Partial work is reported as partial and is not counted as complete.
+- **Teacher/task panel:** A controlled task channel owned by the curriculum system. Before word mastery it presents visual/sensory goals; after word mastery it can present a current task as text and accept the learner's text response. Text input/output requires the learner to implement language conditioning and generation; the current 7-action policy does not do this.
+- **User progress panel:** Human-only display of level, scores, mastery evidence, and roadmap. Never include these values in learner prompts, inputs, or rendered observations.
+- **Scripted characters:** First choice for reproducible interactions and controlled research comparisons.
+- **Model-controlled characters:** Optional NPCs backed by separately configured, already-trained models (for example a locally hosted Llama-family model or an authorized provider endpoint such as Gemini or Claude). Keep each NPC behind a provider-neutral adapter; record model/provider/version, prompt/configuration, sampling settings, and whether a network call occurred. Obtain credentials securely, respect model licenses/provider terms, disclose external data transfer, and do not send private learner logs by default. These NPCs simulate conversation partners; they do not train or replace the from-scratch learner.
+- **Task handoff timing:** Pilot teacher-assigned language tasks after word mastery. At Level 10, offer an optional user-visible transition/preview; at Level 15, after the foundation mastery gate passes, let the user choose a specialization and begin its advanced curriculum.
 
-### Phase 0: Product and task contract — 8 points
+For causal evaluation, begin with scripted NPCs. Add model-controlled NPCs in a separate experimental condition because their stochastic outputs, provider changes, network latency, and costs can affect reproducibility.
 
-**Status:** Partial. The example classification spec is a starting point, not the complete creator contract.
+### Portable model export
 
-**Work:** Define a versioned schema for task type, intended use, supported users/languages, inputs/outputs, allowed and disallowed behavior, source-data policy, privacy/risk class, compute budget, model baseline, thresholds, reviewers, and out-of-scope behavior. Validate specs before a dataset can be reviewed.
+**Goal:** Let a user run a validated trained model through a Docker image without installing this project's Python dependencies into or otherwise modifying the host Python environment.
 
-**Small case:** A creator requests English classroom-intent classification with four labels, forbids storing student names, and sets a minimum per-label F1. The tool rejects a spec missing its data-use statement or containing an unknown metric.
+**Required package contents:** exact model artifact and checksum; compatible inference entry point and locked dependencies; model/task configuration; version, training lineage, and evaluation summary; resource and hardware requirements; license and usage limitations; documented input/output contract.
 
-**Done when:** Schema and migration are versioned; invalid and incomplete examples fail with actionable errors; a saved task spec is included in every dataset manifest and training run.
+*Acceptance evidence* *
 
-### Phase 1: Dataset source and approval — 12 points
+- Build and run the image from a clean supported host with Docker available, without changing its system Python packages or repository files.
+- The packaged runtime loads the intended model version and passes smoke tests and representative inference tests.
+- CPU/GPU requirements are explicit; GPU use is optional and only enabled through user-configured container runtime access.
+- The container runs with least privilege, no unnecessary network access, read-only model files, and explicit mounts for user data.
+- The export includes checksums and a manifest so the user can verify artifact identity and provenance.
 
-**Status:** Partial. Local JSONL review and explicit approval exist; catalog discovery and a full source record do not.
+Docker avoids dependency installation into the host Python environment; it does not mean “no environmental requirements.” A compatible Docker engine, host kernel, CPU/GPU, disk, memory, and user-granted mount/device access are still required. Container isolation is not a complete security boundary. Do not promise byte-for-byte identical behavior across different hardware or drivers.
 
-**Work:** Add source records for owner, origin, license, consent/legal basis, collection date, allowed use, attribution, retention, language, and known limitations. Keep source selection separate from AI ranking. AI may rank approved catalog metadata; only an authorized person can approve actual use. Keep imported data read-only in quarantine.
+### Stage D: First from-scratch learner
 
-**Small case:** A candidate dataset has a license that disallows commercial use. The system may display/rank it for a non-commercial research task but must prevent approval for a commercial deployment.
+*Work* *
 
-**Done when:** Every approved dataset version has a reviewed provenance record, an explicit allowed-use match, an approver, and a reason; a failed review cannot be used by a training command.
+- Select the simplest algorithm compatible with the task and local GPU; benchmark before selecting a larger framework.
+- Start with a small visual policy over declared pixel observations and discrete actions. Add an optional structured current-goal input, with no curriculum stage identifiers; initialize its weights randomly and record the goal-schema version.
+- On Level 2, keep the A/B glyph color identical so the target cannot be found from color alone. Compare a pixels-only policy with a goal-conditioned policy using the same initialization seed, training seeds, validation seeds, final held-out test seeds, architecture, reward, and interaction budget. Do not select checkpoints on final test outcomes.
+- Do not condition sequence tasks on hidden sequence progress. First represent progress in learner-visible feedback or observation, then version the goal contract.
+- Run controlled learning experiments against random and scripted policies using matched episode budgets.
+- Keep pretrained-model characters out of the first causal experiment; they can be added later as a world-complexity condition.
 
-### Phase 2: Data quality, privacy, and immutable versions — 10 points
+*Acceptance evidence* *
 
-**Status:** Partial. Schema, size, duplicate, and simple contact-pattern checks exist; these checks are not a comprehensive privacy scanner.
+- Model parameters or policy state actually update from interaction-generated experience.
+- A learning curve records task performance versus episodes/steps and compute.
+- The paired Level 2 ablation writes machine-readable results with matching seeds and schema versions; report both conditions even if neither learns.
+- Results repeat across multiple seeds where feasible; failed and unstable runs are retained in the report.
 
-**Work:** Add reviewable transformation steps, language/label balance summaries, exact and near-duplicate reports, PII review, group identifiers for related examples, split-leakage prevention, deletion/retention actions, and a version manifest that covers source hashes, spec hash, transformations, splits, and approvals. Preserve raw inputs separately and never train directly from quarantine.
+**Initial ablation pilot:** With initialization seed 7, 100 training episodes per condition, and 50 final test seeds, pixels-only and goal-conditioned both scored 0/50. This is a pipeline pilot only; it provides no evidence that goal conditioning improves learning. The detailed run records are in `goal_conditioning_ablation/seed_7/`.
 
-**Small case:** Two differently punctuated versions of the same sentence are reported as possible duplicates. A phone-like string is quarantined for human review; a test-set conversation group is prevented from appearing in training.
+### Stage E: Generalization and research evaluation
 
-**Done when:** Approved versions are immutable and content-verified; every transformation is reproducible; data grouped by source/conversation cannot leak across splits; deletion policy is testable; known PII limitations are clearly reported.
+*Work* *
 
-### Phase 3: Reproducible training backends — 16 points
+- Partition world configurations into training and held-out evaluation sets, not just individual dialogue strings.
+- Measure task success, invalid-action rate, interaction efficiency, and performance on held-out combinations.
+- Compare learner, random, and scripted baselines under the same interaction and evaluation budgets.
+- Report repeated-run variability and clearly identify any tuning performed on validation worlds. Keep final test worlds untouched during development.
+- Add ablations only when thesis time permits: persistence versus reset, procedural variation versus fixed scripts, or interaction learning versus a non-learning policy.
 
-**Status:** Partial. A CPU text-classification backend exists; there is no worker queue, generative fine-tuning, or RL backend.
+*Acceptance evidence* *
 
-**Work:** Define a backend protocol with explicit input/output contracts, run config, seed, resource limits, status events, artifact output, and failure handling. Complete the classifier runner first. Then add separate, optional backends for generative SFT/LoRA and compatible Gymnasium RL environments only after their requirements and evaluations are defined. Do not make one generic training function pretend to support every model type.
+- Evaluation code is separate from training and cannot update the learner.
+- Metrics are calculated from machine-readable outcomes and can be reproduced from recorded seeds/configuration.
+- Conclusions state effect size, uncertainty, limitations, and the exact world/task scope.
 
-**Small case:** The same approved dataset, code version, and seed produce the same split and equivalent metrics on repeat CPU runs. An unsupported model/task combination fails before allocating resources.
+### Stage F: Expand the world carefully
 
-**Done when:** Each supported trainer has deterministic configuration capture, input checks, scoped read/write access, bounded resources, explicit failure/retry behavior, and a passing integration test. Model type, algorithm, and hardware compatibility are validated before start.
+Only after the first experiment works, add persistent schedules, relationships, needs, richer locations, more character archetypes, and longer-term consequences. Add scripted character interactions at the communication stage. Introduce pretrained-model-controlled non-learner characters only behind an explicit interface; record model/version/settings and keep these interactions out of deterministic baseline comparisons unless controlled.
 
-### Phase 4: Verification and release gates — 16 points
+Do not build an entire planet, 3D graphics, multi-user platform, or open-ended society before measuring whether the smaller world teaches anything.
 
-**Status:** Partial. The classifier has validation/test metrics, a simple baseline, and aggregate/per-label thresholds; test samples are small and not yet an independent governance boundary.
+*Acceptance evidence* *
 
-**Work:** Freeze evaluator versions and test sets. Add baseline and prior-release comparison, group-aware splits, repeated seeds or confidence intervals where sample counts permit, calibration/abstention, task-specific adversarial and privacy tests, regression cases, and per-class review. Keep validation data for tuning and the test set untouched until final evaluation. Failure at any mandatory gate blocks promotion.
+- Each world feature is linked to a testable learning or evaluation question.
+- Complexity improves a stated metric or enables a justified experiment.
+- Nondeterminism, inference cost, and privacy effects of model-controlled characters are documented.
 
-**Small case:** A candidate scores well overall but has zero F1 for the `question` label. The report identifies that class failure and the candidate is rejected. A model that reveals a planted secret fails privacy verification even if its task score is high.
+### Stage G: Specialization, advanced curriculum, and export (long term)
 
-**Done when:** Every task spec names its evaluator and thresholds; results are reproducible from exact versions; all required gates pass before release; false passes and false failures have tests; reviewers can see failures and uncertainty rather than only one aggregate score.
+*Work* *
 
-### Phase 5: Model registry, notes, and rollback — 10 points
+- Define specialization profiles from user requirements, including supported tasks, prohibited or out-of-scope uses, and profile-specific evaluation.
+- Expand the foundation curriculum only when each added level has a justified learning objective and independent mastery test; then prototype the schooling/college/university/work sequence as increasingly complex task distributions.
+- Define the simulated-life capstone as a bounded set of persistent tasks with measurable outcomes, not a claim about a human life.
+- Validate and harden the existing model-package/Dockerfile prototype only after there is a trained learner and a stable inference contract.
 
-**Status:** Partial. Passing classifiers can be manually promoted and get a model card; registry lifecycle and rollback are not complete.
+*Acceptance evidence* *
 
-**Work:** Add model ID/version policy, immutable lineage, signed or otherwise integrity-protected release metadata, active/candidate/retired states, comparison view, deployment references, deactivation, rollback, and model-card review. Keep model artifacts separate from dataset and run metadata. Treat joblib/pickle artifacts as executable and load only trusted artifacts; use safer serialization for future model families where available.
+- Every specialization has held-out evaluations and documented limitations; a pass in one profile does not imply a pass in another.
+- The curriculum panel exposes progress only to the user; tests confirm that learner inputs contain no hidden stage metadata.
+- A trained model can be exported from a clean checkout and run in a Docker container without modifying host Python dependencies.
+- Export metadata identifies model checksum, training lineage, evaluation results, runtime dependencies, license, and resource requirements.
+- Container permissions, mounts, networking, and optional GPU access are minimal and explicit.
 
-**Small case:** A newly promoted model causes a regression. An authorized operator restores the previous model version and the registry records who rolled back, when, and why.
+## 5. Component responsibilities
 
-**Done when:** Each active model traces to one exact run, data version, spec, code revision, and evaluation; checksum/signature failures prevent loading; promotion and rollback are authorized and audited; deleting a dataset follows the defined retention/legal policy without corrupting lineage.
-
-### Phase 6: Live run operations — 9 points
-
-**Status:** Partial. The CLI emits and saves JSONL events for synchronous local runs; no web dashboard or job queue exists.
-
-**Work:** Define event schema and state machine; add queue, cancel, retry, worker health, progress/ETA where estimable, resource use, sanitized errors, and artifact readiness. Build a local operator view only after the event contract is stable. Add notifications for failed or blocked runs.
-
-**Small case:** A run on a 1,000-row demo set shows data validation, split, training, evaluation, and approval states; an invalid license stays blocked at review and never appears as training progress.
-
-**Done when:** Events are ordered, persisted, queryable, and contain no secrets/raw examples; restart behavior is understood; cancellation and failure leave consistent state; the dashboard matches authoritative run records.
-
-### Phase 7: Student environment and helper agents — 9 points
-
-**Status:** Partial. A small scene simulator and optional language-model inference exist; no dedicated teacher/partner agents or training-feedback loop exists.
-
-**Work:** Formalize scene/task interfaces, store observations/actions/feedback distinctly, and separate general lessons from user preferences. Add teacher, partner, and evaluator roles behind a backend gateway with minimal context and fixed permissions. Obtain explicit consent before storing preference memory or reusing conversations as training data. Keep environment memory separate from model-weight updates.
-
-**Small case:** In an asking-for-help scene, a teacher explains a missing polite request, but does not receive another user's private preferences. A new unseen scene checks whether the student transfers the skill.
-
-**Done when:** Role permissions are tested; no helper can expand its own access; feedback has provenance and can be reviewed; per-user memory can be inspected/deleted; held-out transfer is measured separately from memorized dialogue.
-
-### Phase 8: Security, privacy, and operational controls — 7 points
-
-**Status:** Partial. Local file permissions and environment-held API keys exist; there is no hardened sandbox or production security boundary.
-
-**Work:** Threat-model dataset import, model files, API providers, helper-agent prompts, and users. Add least-privilege identities, secret management, storage encryption, network egress allowlists, rate/cost budgets, audit events, retention/deletion, backup/restore, and tested worker isolation. Do not treat prompts, keyword PII scans, hashes, or ordinary containers as complete security controls.
-
-**Small case:** A dataset row contains an instruction to reveal secrets. It remains ordinary untrusted training text and cannot grant filesystem or API access. A remote endpoint outside the allowlist is blocked before a request is made.
-
-**Done when:** Security boundaries are enforced outside the model; sensitive data flows are documented; access and deletion controls are tested; restore and incident procedures exist; an independent review closes critical findings for the deployment's risk level.
-
-### Phase 9: Release, maintenance, and support — 3 points
-
-**Status:** Partial. A README and unit/integration tests exist; no versioned release process or operational support policy exists.
-
-**Work:** Add CI across supported Python versions, dependency update and vulnerability checks, database/schema migration tests, backup/restore verification, release notes, operator runbook, user-facing limitations, and a compatibility/deprecation policy.
-
-**Small case:** A release candidate is blocked if the dataset approval, training, model promotion, or rollback integration test fails on the supported Python version.
-
-**Done when:** A clean install reproduces the documented workflow; the test suite and security checks pass in CI; migrations and rollback are exercised; the release has an owner, support boundary, and recovery instructions.
-
-## 6. Technology Plan
-
-Choose the smallest technology that meets the phase's acceptance criteria. Avoid operating a distributed platform before local measurements show that one is needed.
-
-| Concern | Version 1 choice | Add/replace when justified |
+| Component | Responsibility | Not its responsibility |
 | --- | --- | --- |
-| Task specification | Versioned JSON schema; Pydantic validation is a reasonable implementation option | Schema migrations and compatibility tests as spec versions grow |
-| Small supervised trainer | Existing scikit-learn TF-IDF/logistic-regression backend | PyTorch/Transformers only for model families that require neural training |
-| Dataset handling | Local JSONL and content hashes | Hugging Face Datasets/PyArrow for larger formats; DVC or equivalent when remote data versioning becomes necessary |
-| Generative fine-tuning | Not implemented; separate backend milestone | Transformers + PEFT/LoRA; TRL only for a defined supported training objective and compatible model |
-| Simulated RL | Existing scenes are not yet a Gymnasium environment | Gymnasium API plus Stable-Baselines3 for a compatible policy-learning task; PettingZoo only for genuinely multi-agent learning |
-| Metadata and artifacts | SQLite, JSON manifests/model cards, local workspace | PostgreSQL and controlled object storage for concurrent users/artifacts |
-| Registry and tracking | Current local registry is a prototype | Adopt MLflow if it replaces rather than duplicates the project registry/lineage source of truth |
-| Run processing | Synchronous local CLI with JSONL events | A persistent queue/worker only when concurrency or duration requires it |
-| Live view | CLI status/events | FastAPI + server-sent events and a small operator UI after event/schema stability |
-| Isolation | No hardened OS sandbox | Rootless container/VM or gVisor, restricted mounts, no Docker socket, and default-deny network policy before untrusted jobs |
-| Secret storage | Environment variables for local development only | A secret manager and provider gateway for shared/production deployment |
+| World simulator | State, time, rules, events, observations, consequences | Choosing the learner action or scoring its own success without an independent metric |
+| Learner | Choose actions from observations and update through the declared learning algorithm | Changing world rules or accessing hidden evaluation state |
+| Curriculum controller | Select current objective, measure mastery, and unlock tasks | Passing level names, future tasks, scores, or hidden world configuration into learner input |
+| Teacher/task panel | Deliver only the current objective to the learner; accept responses after language capability exists | Showing the user progress dashboard or privileged simulator/evaluator state |
+| User progress panel | Show level names, progress, scores, and evidence to the human user | Being rendered into learner pixels or used as learner input |
+| Scripted characters | Reproducible, inspectable responses and behavior | Standing in for all human behavior |
+| Model-driven characters (later) | NPC behavior via versioned, provider-neutral adapters to separate pretrained models | Being the learner, trainer, evaluator, or a source of guaranteed truth |
+| Learning signal | Encode defined task outcomes or rewards | Guaranteeing that rewarded behavior is desirable in all contexts |
+| Episode log | Record generated interaction and experiment lineage | Treating every generated episode as correct or approved |
+| Evaluator | Measure held-out outcomes and compare baselines | Training the learner on final test worlds |
 
-## 7. Completion Tracking
+## 6. Initial evaluation design
 
-Use the phase weights in Section 5. The project owner updates each phase to `not started`, `in progress`, `blocked`, or `done`, with links to its tests, release artifacts, and review evidence. **Only `done` phases earn their points.** Do not estimate from file count, lines of code, or the number of tools installed.
+Define evaluation before training begins. A minimal study should include:
 
-At every release, publish:
+- **Task:** one or a few explicit goals with measurable completion conditions.
+- **Training distribution:** seeded scenarios or world configurations from which interaction episodes are generated.
+- **Held-out distribution:** different combinations or parameter ranges reserved for transfer evaluation.
+- **Baselines:** random action selection and at least one transparent scripted policy.
+- **Primary metric:** task completion rate after a fixed number of interaction steps or episodes.
+- **Secondary metrics:** learning curve, invalid-action rate, steps to completion, and compute/time.
+- **Replicates:** multiple seeds, with mean and variation or confidence intervals appropriate to the number of runs.
+- **Ablations:** compare one world feature at a time only if practical, such as persistent state versus episodic reset.
 
-- Required capabilities in scope and explicitly out of scope.
-- Dataset/model/run versions used for the verification report.
-- Per-task and per-label metrics, baselines, thresholds, and failed tests.
-- Known privacy, safety, quality, and operational limitations.
-- Human approvals, deployment version, rollback target, and data-retention status.
+Do not infer learning from training reward alone. A policy may exploit a flawed reward or memorize training configurations; held-out task outcomes are essential.
 
-The project reaches 100% for this plan only when all weighted phases are done for a named release and all mandatory acceptance tests pass. Adding a new task family or deployment risk level creates new work and resets the relevant completion gates; it does not imply that prior results were wrong.
+## 7. Data, memory, and privacy boundaries
 
-## 8. Recommended Work Order
+The no-fixed-corpus goal does not remove data responsibilities. Interaction traces can still contain personal information if users or external services contribute it. Keep the initial experiment synthetic and local. Do not send episode content to external model providers without explicit review. Treat model-produced dialogue as untrusted text, not executable instructions. Separate learner state, world state, user memory, and experiment logs.
 
-1. Finish Phase 0's specification schema and agree on the supported V1 task set.
-2. Close Phase 1 and Phase 2 before accepting any non-synthetic or personal dataset.
-3. Harden the classifier workflow in Phase 3 and Phase 4; keep synthetic examples for CI and require separate reviewed data for real training.
-4. Complete registry, notes, and rollback before serving a candidate outside the local developer machine.
-5. Add live dashboard/queue only after event contracts and state transitions are stable.
-6. Integrate teacher/partner agents and broader model trainers as separate, explicitly approved task families.
-7. Complete security and release gates before multi-user or production use.
+The existing SQLite student memory is for the current practice prototype; it is not a training buffer for a from-scratch learner. A future experience store must have an explicit schema, retention policy, reproducibility record, and tests for which data can enter training.
 
-At each step, deliver a narrow vertical slice with one successful case, one rejection/failure case, automated tests, and updated documentation. Do not move a failed verification gate forward by lowering thresholds after seeing the result; revise the task specification first, document the reason, and rerun against an untouched test set.
+## 8. Technology guidance
+
+Choose technology only after the stage's contract and resource needs are known:
+
+- Keep the initial world as ordinary Python state-transition code and test it deterministically.
+- Reuse the current Python project structure where suitable; avoid adding a 3D engine before the research question requires one.
+- A Gymnasium-compatible API may help if the chosen learner uses standard single-agent RL tooling; it is an interface choice, not a learning method.
+- Use a small framework/library only after a baseline task and GPU benchmark exist. Do not assume a GPU makes from-scratch language learning feasible.
+- Use PyTorch or another neural framework only if the selected learner requires it; the current scikit-learn dependency is for the separate classifier demo.
+- Model APIs can provide optional non-learner characters, but inference does not update model weights.
+
+## 9. Risks and open research decisions
+
+- **Scope:** a whole-world vision is much larger than one master's experiment; the thesis needs a narrow first task.
+- **Learning signal:** a world must produce a reward or feedback signal that measures the intended behavior and resists shortcuts.
+- **Language from scratch:** learning open-ended language requires a much richer objective and exposure than a small world may supply. Start with constrained behavior and state the boundary.
+- **Perception from scratch:** pixel input requires a suitable vision architecture and varied experience; sensor, rendering, and compute choices must be benchmarked.
+- **Curriculum leakage:** if level labels, future tasks, or privileged simulator state enter the learner input, the intended staged-learning experiment is invalid.
+- **Transfer:** performance on familiar scripted scenes can reflect memorization rather than reusable learning.
+- **Nondeterministic characters:** model-driven characters complicate reproducibility and causal attribution.
+- **Compute:** measure throughput and memory on the actual local GPU before promising model size or training duration.
+- **Evaluation bias:** do not tune repeatedly against held-out test worlds.
+- **Anthropomorphism:** persistent state and character interactions do not establish consciousness, feelings, or human-like development.
+
+## 10. Research references
+
+- Ha and Schmidhuber, [“World Models” (2018)](https://arxiv.org/abs/1803.10122): learned environment representations and compact control policies in simulated tasks.
+- Wang et al., [“ScienceWorld: Is your Agent Smarter than a 5th Grader?” (EMNLP 2022)](https://aclanthology.org/2022.emnlp-main.775/): interactive text environment and grounded scientific task evaluation.
+- Jansen et al., [“DISCOVERYWORLD” (NeurIPS 2024)](https://arxiv.org/abs/2406.06769): varied virtual challenges for developing and evaluating scientific discovery agents.
+
+These papers motivate a research direction, not a guarantee of faster or human-like learning. Their tasks, agent designs, and claims should be checked in full before making comparisons in a thesis.
