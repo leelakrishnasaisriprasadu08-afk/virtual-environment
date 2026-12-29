@@ -29,6 +29,10 @@ def make_world_for_level(level: int):
         from .word_formation_world import WordWorld
         return WordWorld()
     else:
+        from .foundation_worlds import FOUNDATION_WORLD_CLASSES
+        world_cls = FOUNDATION_WORLD_CLASSES.get(level)
+        if world_cls is not None:
+            return world_cls()
         raise ValueError(f"Level {level} environment is not yet implemented.")
 
 

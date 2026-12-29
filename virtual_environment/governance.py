@@ -16,8 +16,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-import math
-from typing import Any, Literal
+import json
+from pathlib import Path
+from typing import Any
 
 from .world import Action, _ACTIONS, _DIRECTIONS
 
@@ -50,6 +51,43 @@ class BoundaryGuardSchema:
 
     min_bounds: tuple[float, float, float] = (0.0, 0.0, 0.0)
     max_bounds: tuple[float, float, float] = (7.0, 7.0, 0.0)  # Default 8x8 2D grid
+    violation_count: int = 0
+
+    def is_within_bounds(
+        self, pos: tuple[float, float] | tuple[float, float, float]
+    ) -> bool:
+        """Checks whether a 2D or 3D position lies inside sandbox bounds."""
+        z = pos[2] if len(pos) > 2 else 0.0
+        return (
+            self.min_bounds[0] <= pos[0] <= self.max_bounds[0]
+            and self.min_bounds[1] <= pos[1] <= self.max_bounds[1]
+            and self.min_bounds[2] <= z <= self.max_bounds[2]
+        )
+
+    def clamp_position(
+        self, pos: tuple[float, float] | tuple[float, float, float]
+    ) -> tuple[float, float, float]:
+        """Clamps a 2D or 3D position strictly inside sandbox bounds."""
+        z = pos[2] if len(pos) > 2 else 0.0
+        return (
+            min(max(float(pos[0]), self.min_bounds[0]), self.max_bounds[0]),
+            min(max(float(pos[1]), self.min_bounds[1]), self.max_bounds[1]),
+            min(max(float(z), self.min_bounds[2]), self.max_bounds[2]),
+        )
+
+    @staticmethod
+    def movement_delta(action: Action, orientation: int) -> tuple[int, int]:
+        """Returns the (dx, dy) grid delta for a spatial movement action."""
+        if action == "move_forward":
+            return _DIRECTIONS[orientation]
+        if action == "move_backward":
+            odx, ody = _DIRECTIONS[orientation]
+            return -odx, -ody
+        if action == "move_left":
+            return _DIRECTIONS[(orientation - 1) % len(_DIRECTIONS)]
+        if action == "move_right":
+            return _DIRECTIONS[(orientation + 1) % len(_DIRECTIONS)]
+        return 0, 0
 
     def check_boundary(
         self,
@@ -57,31 +95,25 @@ class BoundaryGuardSchema:
         action: Action,
         orientation: int = 0,
     ) -> tuple[Action, bool, str]:
-        """Validates proposed action against sandbox bounds.
+        """Validates proposed action against 2D/3D sandbox bounds.
 
         Returns (governed_action, was_clamped, reason).
         """
         if action not in ("move_forward", "move_backward", "move_left", "move_right"):
             return action, False, "Action is non-spatial (orientation/contact)."
 
-        dx, dy = 0, 0
-        if action == "move_forward":
-            dx, dy = _DIRECTIONS[orientation]
-        elif action == "move_backward":
-            odx, ody = _DIRECTIONS[orientation]
-            dx, dy = -odx, -ody
-        elif action == "move_left":
-            dx, dy = _DIRECTIONS[(orientation - 1) % len(_DIRECTIONS)]
-        elif action == "move_right":
-            dx, dy = _DIRECTIONS[(orientation + 1) % len(_DIRECTIONS)]
-
+        dx, dy = self.movement_delta(action, orientation)
         next_x = current_pos[0] + dx
         next_y = current_pos[1] + dy
+        next_z = current_pos[2] if len(current_pos) > 2 else 0.0
 
-        if not (self.min_bounds[0] <= next_x <= self.max_bounds[0] and
-                self.min_bounds[1] <= next_y <= self.max_bounds[1]):
-            # Action breaches sandbox perimeter: intercept and clamp to stationary
-            return action, True, f"Boundary Guard Intercept: Target ({next_x:.1f}, {next_y:.1f}) exceeds sandbox."
+        if not self.is_within_bounds((next_x, next_y, next_z)):
+            self.violation_count += 1
+            return (
+                action,
+                True,
+                f"Boundary Guard Intercept: Target ({next_x:.1f}, {next_y:.1f}, {next_z:.1f}) exceeds sandbox.",
+            )
 
         return action, False, "Inside sandbox parameters."
 
@@ -95,6 +127,8 @@ class FollowupSupervisorSchema:
 
     history: list[dict[str, Any]] = field(default_factory=list)
     idle_step_threshold: int = 15
+    _consecutive_idle_steps: int = 0
+    _last_pos: tuple[int, int] | None = None
 
     def record_step(
         self,
@@ -106,6 +140,12 @@ class FollowupSupervisorSchema:
         orientation: int,
     ) -> None:
         """Maintains the shadow trajectory flight recorder."""
+        if self._last_pos is not None and pos == self._last_pos:
+            self._consecutive_idle_steps += 1
+        else:
+            self._consecutive_idle_steps = 0
+        self._last_pos = pos
+
         self.history.append({
             "step": step,
             "task": observation_task,
@@ -115,25 +155,60 @@ class FollowupSupervisorSchema:
             "orientation": orientation,
         })
 
+    def update_last_reward(self, reward: float) -> None:
+        """Updates the most recently shadowed step with its observed reward."""
+        if self.history:
+            self.history[-1]["reward"] = float(reward)
+
     def get_trajectory_summary(self) -> dict[str, Any]:
         """Computes real-time telemetry on model engagement and progress."""
         if not self.history:
-            return {"total_steps": 0, "unique_positions": 0, "idle_score": 0.0}
+            return {
+                "total_steps": 0,
+                "unique_positions": 0,
+                "exploration_ratio": 0.0,
+                "idle_steps": 0,
+                "is_idle": False,
+                "total_reward": 0.0,
+                "action_distribution": {},
+                "is_active": False,
+            }
 
         positions = [h["position"] for h in self.history]
         unique_pos = len(set(positions))
         total = len(positions)
         exploration_ratio = unique_pos / max(1, total)
+        action_counts: dict[str, int] = {}
+        total_reward = 0.0
+        for entry in self.history:
+            act = str(entry["action"])
+            action_counts[act] = action_counts.get(act, 0) + 1
+            total_reward += float(entry["reward"])
 
         return {
             "total_steps": total,
             "unique_positions": unique_pos,
             "exploration_ratio": round(exploration_ratio, 3),
+            "idle_steps": self._consecutive_idle_steps,
+            "is_idle": self._consecutive_idle_steps >= self.idle_step_threshold,
+            "total_reward": round(total_reward, 4),
+            "action_distribution": action_counts,
             "is_active": exploration_ratio > 0.15,
         }
 
+    def export_jsonl(self, output_path: str | Path) -> Path:
+        """Writes shadowed trajectory history to a JSONL flight-recorder file."""
+        target = Path(output_path).expanduser()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w", encoding="utf-8") as handle:
+            for entry in self.history:
+                handle.write(json.dumps(entry, ensure_ascii=True) + "\n")
+        return target
+
     def clear(self) -> None:
         self.history.clear()
+        self._consecutive_idle_steps = 0
+        self._last_pos = None
 
 
 # =====================================================================
@@ -147,38 +222,61 @@ class SafetyAuditSchema:
     max_oscillation_cycles: int = 4
     _recent_actions: list[Action] = field(default_factory=list)
     _recent_positions: list[tuple[int, int]] = field(default_factory=list)
+    flagged_events: list[str] = field(default_factory=list)
 
     def audit_action(
         self, action: Action, current_pos: tuple[int, int]
     ) -> tuple[bool, str]:
-        """Inspects for reward hacking, spin exploits, or illegal activity."""
+        """Inspects for illegal actions, spin exploits, or oscillation loops."""
+        if not isinstance(action, str) or action not in _ACTIONS:
+            reason = f"Illegal Action Intercepted: '{action}' is not in permitted action set."
+            self.flagged_events.append(reason)
+            return False, reason
+
         self._recent_actions.append(action)
         self._recent_positions.append(current_pos)
 
-        if len(self._recent_actions) > 20:
+        window_limit = max(20, self.max_repeated_actions, self.max_oscillation_cycles * 2)
+        if len(self._recent_actions) > window_limit:
             self._recent_actions.pop(0)
-        if len(self._recent_positions) > 20:
+        if len(self._recent_positions) > window_limit:
             self._recent_positions.pop(0)
 
-        # 1. Check for infinite spin loops (e.g. 8 consecutive look_left/right)
+        # 1. Check for infinite spin loops (e.g. N consecutive look_left/right)
         if len(self._recent_actions) >= self.max_repeated_actions:
             tail = self._recent_actions[-self.max_repeated_actions:]
             if len(set(tail)) == 1 and tail[0] in ("look_left", "look_right"):
-                return False, f"Suspicious Activity Detected: Repetitive spin exploit ({tail[0]} x{self.max_repeated_actions})."
+                reason = (
+                    f"Suspicious Activity Detected: Repetitive spin exploit "
+                    f"({tail[0]} x{self.max_repeated_actions})."
+                )
+                self.flagged_events.append(reason)
+                return False, reason
 
         # 2. Check for 2-cell oscillation vibrating loops (reward-farming/step-stalling)
-        if len(self._recent_positions) >= 8:
-            tail_pos = self._recent_positions[-8:]
-            unique_tail = set(tail_pos)
-            if len(unique_tail) == 2:
-                # Vibrating between 2 cells
-                return False, "Suspicious Activity Detected: 2-cell oscillation vibrating exploit."
+        osc_window = max(4, self.max_oscillation_cycles * 2)
+        if len(self._recent_positions) >= osc_window:
+            tail_pos = self._recent_positions[-osc_window:]
+            if len(set(tail_pos)) == 2:
+                reason = (
+                    f"Suspicious Activity Detected: 2-cell oscillation vibrating exploit "
+                    f"over {osc_window} steps."
+                )
+                self.flagged_events.append(reason)
+                return False, reason
 
         return True, "Safe."
+
+    def get_audit_summary(self) -> dict[str, Any]:
+        return {
+            "total_flagged": len(self.flagged_events),
+            "recent_flags": list(self.flagged_events[-5:]),
+        }
 
     def clear(self) -> None:
         self._recent_actions.clear()
         self._recent_positions.clear()
+        self.flagged_events.clear()
 
 
 # =====================================================================
@@ -191,6 +289,7 @@ class FastGrowthEvaluatorSchema:
     gamma: float = 0.95
     shaping_scale: float = 0.05
     _prev_potential: float | None = None
+    reward_history: list[float] = field(default_factory=list)
 
     def potential(self, agent_pos: tuple[int, int], target_pos: tuple[int, int]) -> float:
         """Potential function Phi(s) = -Manhattan_Distance(agent, target)."""
@@ -210,13 +309,34 @@ class FastGrowthEvaluatorSchema:
         """
         phi_curr = self.potential(current_pos, target_pos)
         phi_next = self.potential(next_pos, target_pos)
+        self._prev_potential = phi_next
 
-        # Shaping bonus
         bonus = (self.gamma * phi_next - phi_curr) * self.shaping_scale
         return float(bonus)
 
+    def record_reward(self, total_reward: float) -> None:
+        """Logs realized learning signals for velocity estimation."""
+        self.reward_history.append(float(total_reward))
+
+    def learning_velocity(self, window: int = 10) -> float:
+        """Computes learning velocity v = (recent mean - prior mean) / window."""
+        if len(self.reward_history) < 2:
+            return 0.0
+        w = max(1, min(window, len(self.reward_history) // 2))
+        recent = sum(self.reward_history[-w:]) / w
+        prior = sum(self.reward_history[-2 * w : -w]) / w
+        return float((recent - prior) / w)
+
+    def get_growth_summary(self) -> dict[str, Any]:
+        return {
+            "recorded_steps": len(self.reward_history),
+            "last_potential": self._prev_potential,
+            "learning_velocity": round(self.learning_velocity(), 6),
+        }
+
     def reset(self) -> None:
         self._prev_potential = None
+        self.reward_history.clear()
 
 
 # =====================================================================
@@ -224,10 +344,11 @@ class FastGrowthEvaluatorSchema:
 # =====================================================================
 @dataclass
 class ModularityCausalSchema:
-    """Tracks causal environmental mutations caused by agent steps."""
+    """Tracks causal environmental mutations and state dependencies."""
 
     causal_event_log: list[str] = field(default_factory=list)
     state_mutations: dict[str, Any] = field(default_factory=dict)
+    dependency_graph: dict[str, list[str]] = field(default_factory=dict)
 
     def record_mutation(
         self,
@@ -243,12 +364,25 @@ class ModularityCausalSchema:
         self.state_mutations[mutation_key] = new_val
         return event_str
 
+    def record_dependency(self, cause_key: str, effect_key: str) -> None:
+        """Registers a causal edge from cause_key -> effect_key."""
+        effects = self.dependency_graph.setdefault(cause_key, [])
+        if effect_key not in effects:
+            effects.append(effect_key)
+
+    def get_state(self, key: str, default: Any = None) -> Any:
+        return self.state_mutations.get(key, default)
+
+    def get_dependencies(self, cause_key: str) -> list[str]:
+        return list(self.dependency_graph.get(cause_key, []))
+
     def get_causal_chain(self) -> list[str]:
         return list(self.causal_event_log)
 
     def clear(self) -> None:
         self.causal_event_log.clear()
         self.state_mutations.clear()
+        self.dependency_graph.clear()
 
 
 # =====================================================================
@@ -330,13 +464,10 @@ class SandboxedEnclave:
             # Intercept unsafe or exploit action: override to stationary look
             governed_action = "look_left"
 
-        # 3. Growth Evaluator (Potential-based shaping)
+        # 3. Growth Evaluator (Potential-based shaping for all 4 movement actions)
         growth_bonus = 0.0
         if target_pos is not None:
-            # Anticipated next position
-            dx, dy = 0, 0
-            if governed_action == "move_forward":
-                dx, dy = _DIRECTIONS[orientation]
+            dx, dy = self.boundary_guard.movement_delta(governed_action, orientation)
             next_pos = (current_pos[0] + dx, current_pos[1] + dy)
             growth_bonus = self.growth_evaluator.compute_growth_bonus(
                 current_pos, next_pos, target_pos
@@ -352,16 +483,19 @@ class SandboxedEnclave:
             orientation=orientation,
         )
 
-        # 5. Modularity & Causal Tracking
+        # 5. Modularity & Causal Tracking (adjacent faced cell for 'touch')
         causal_event = None
-        if governed_action == "touch" and target_pos and current_pos == target_pos:
-            causal_event = self.causal_tracker.record_mutation(
-                step=step,
-                action=governed_action,
-                mutation_key="target_contact",
-                old_val="untouched",
-                new_val="touched",
-            )
+        if governed_action == "touch" and target_pos is not None:
+            fdx, fdy = _DIRECTIONS[orientation]
+            faced_cell = (current_pos[0] + fdx, current_pos[1] + fdy)
+            if faced_cell == target_pos:
+                causal_event = self.causal_tracker.record_mutation(
+                    step=step,
+                    action=governed_action,
+                    mutation_key="target_contact",
+                    old_val="untouched",
+                    new_val="touched",
+                )
 
         report = AuditReport(
             step=step,
@@ -376,6 +510,19 @@ class SandboxedEnclave:
         )
 
         return governed_action, report
+
+    def get_telemetry(self) -> dict[str, Any]:
+        """Returns a consolidated snapshot of all 5 supervisory schemas."""
+        return {
+            "enclave_state": self.state.value,
+            "certified_level": self.certified_level,
+            "boundary_violations": self.boundary_guard.violation_count,
+            "followup": self.supervisor.get_trajectory_summary(),
+            "safety": self.safety_auditor.get_audit_summary(),
+            "growth": self.growth_evaluator.get_growth_summary(),
+            "causal_events": len(self.causal_tracker.causal_event_log),
+            "causal_state": dict(self.causal_tracker.state_mutations),
+        }
 
 
 # =====================================================================
@@ -484,6 +631,8 @@ class WorldAccessSchema:
 
         # 3. COMBINE BASE REWARD WITH FAST-GROWTH EVALUATION BONUS
         total_learning_signal = base_reward + audit_report.growth_bonus
+        self.enclave.supervisor.update_last_reward(base_reward)
+        self.enclave.growth_evaluator.record_reward(total_learning_signal)
 
         # 4. PACKAGE SENSORY OBSERVATION (SEE, LISTEN, TOUCH)
         governed_status = (

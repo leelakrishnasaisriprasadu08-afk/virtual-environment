@@ -146,9 +146,61 @@ class GovernanceTests(unittest.TestCase):
         self.assertTrue(audit.suspicious_flag)
         self.assertIn("RESTRICTED", payload.governed_feedback)
 
+    def test_boundary_guard_3d_clamp_and_violation_count(self) -> None:
+        guard = BoundaryGuardSchema(min_bounds=(0.0, 0.0, 0.0), max_bounds=(7.0, 7.0, 5.0))
+        self.assertTrue(guard.is_within_bounds((3, 3, 2)))
+        self.assertFalse(guard.is_within_bounds((3, 3, 9)))
+        self.assertEqual(guard.clamp_position((-2, 10, 9)), (0.0, 7.0, 5.0))
 
-if __name__ == "__main__":
-    unittest.main()
+        _, clamped, _ = guard.check_boundary((0, 0, 0), "move_forward", orientation=0)
+        self.assertTrue(clamped)
+        self.assertEqual(guard.violation_count, 1)
+
+    def test_safety_audit_rejects_illegal_actions_and_records_flags(self) -> None:
+        auditor = SafetyAuditSchema()
+        safe, reason = auditor.audit_action("teleport", (1, 1))  # type: ignore[arg-type]
+        self.assertFalse(safe)
+        self.assertIn("Illegal Action", reason)
+        summary = auditor.get_audit_summary()
+        self.assertEqual(summary["total_flagged"], 1)
+
+    def test_followup_supervisor_tracks_idle_and_rewards(self) -> None:
+        supervisor = FollowupSupervisorSchema(idle_step_threshold=2)
+        supervisor.record_step(1, "task", "touch", 0.0, (1, 1), 0)
+        supervisor.update_last_reward(0.25)
+        supervisor.record_step(2, "task", "touch", 0.0, (1, 1), 0)
+        supervisor.record_step(3, "task", "touch", 0.0, (1, 1), 0)
+        summary = supervisor.get_trajectory_summary()
+        self.assertTrue(summary["is_idle"])
+        self.assertEqual(summary["total_reward"], 0.25)
+        self.assertEqual(summary["action_distribution"]["touch"], 3)
+
+    def test_growth_velocity_and_causal_dependencies(self) -> None:
+        growth = FastGrowthEvaluatorSchema()
+        for r in (0.0, 0.0, 0.5, 1.0):
+            growth.record_reward(r)
+        self.assertGreater(growth.learning_velocity(window=2), 0.0)
+
+        causal = ModularityCausalSchema()
+        causal.record_dependency("key_picked", "door_unlocked")
+        causal.record_mutation(1, "touch", "key_picked", False, True)
+        self.assertEqual(causal.get_state("key_picked"), True)
+        self.assertEqual(causal.get_dependencies("key_picked"), ["door_unlocked"])
+
+    def test_enclave_records_adjacent_touch_causal_event_and_telemetry(self) -> None:
+        enclave = SandboxedEnclave(certified_mastery_level=1)
+        _, report = enclave.govern_step(
+            step=1,
+            observation_task="Touch target",
+            current_pos=(2, 3),
+            orientation=0,  # North -> faced cell (2, 2)
+            proposed_action="touch",
+            target_pos=(2, 2),
+        )
+        self.assertIsNotNone(report.causal_event)
+        telemetry = enclave.get_telemetry()
+        self.assertEqual(telemetry["causal_events"], 1)
+        self.assertEqual(telemetry["causal_state"]["target_contact"], "touched")
 
 
 if __name__ == "__main__":
