@@ -369,3 +369,27 @@ Choose technology only after the stage's contract and resource needs are known:
 - Jansen et al., [“DISCOVERYWORLD” (NeurIPS 2024)](https://arxiv.org/abs/2406.06769): varied virtual challenges for developing and evaluating scientific discovery agents.
 
 These papers motivate a research direction, not a guarantee of faster or human-like learning. Their tasks, agent designs, and claims should be checked in full before making comparisons in a thesis.
+
+---
+
+## 11. Current Verified Implementation Snapshot (2026-12-31)
+
+This snapshot records only what is **implemented and verified in the repository**, without claiming unproven learning results:
+
+### Committed milestones
+- **`ab016ca`:** Initial local AI training workflow (legacy TF-IDF classifier & CLI).
+- **`a0a1c16`:** Verified RL pipeline (4×4 facing eye, mean-centered `GroupNorm` CNN, PPO + GAE + mini-batches + target-KL, opt-in reward shaping), synced baselines/export runtime, `npc_world.py`, `dialogue_curriculum.py`, `language_student.py` (2-layer causal Transformer), and updated `virtual_world_simulator.html`.
+- **`aabc36b`:** Completed all 6 application-level governance schemas in `virtual_environment/governance.py` (`test_governance.py`: 16/16 passing) and added `virtual_environment/foundation_worlds.py` (Levels 4–15, `test_foundation_worlds.py`: 2/2 passing).
+
+### Uncommitted verified work currently in workspace
+- `virtual_environment/intermediate_worlds.py` & `tests/test_intermediate_worlds.py` (Levels 16–40 data-driven social/planning worlds; 2/2 tests passing).
+- `virtual_environment/specialization_worlds.py` & `tests/test_specialization_worlds.py` (Levels 41–100 multi-path tracks: `agentic`, `generative`, `automation`; 3/3 tests passing).
+- `virtual_environment/trainer.py` (wired `make_world_for_level(level, track=...)` for Levels 1–100).
+- `virtual_environment/server.py` (FastAPI API serving PNG frames, track/level switching, and live 6-schema telemetry; smoke-tested).
+- `frontend/` (React + TypeScript + Vite + Tailwind Digital World UI; `tsc && vite build` passed in 6.03s).
+
+### What is still NOT done or NOT proven
+- **0 / 100 levels empirically mastered:** Level 1 best greedy held-out eval is still **0.0%** (stochastic: 8.0%, rolling train peak: 20.0–23.3% vs. 4.0% random). Level 2 pilot ablation is **0/50** in both arms.
+- **Language student:** Loss dropped `3.967 → 0.004` on 250 templated CPU samples, but unseen test exact-match is **0/50** (1-token positional drift).
+- **Not a 3D engine or OS sandbox:** All 100 worlds are 2D `8×8` grid scaffolds rendered as `128×128×3` RGB bytes, and `SandboxedEnclave` is an application-level Python wrapper.
+- **Unverified integrations:** Docker export image build/run, live Ollama NPC generation in automated tests, live two-server browser check of `frontend/` against `server.py`, and cloud GPU scaling are all pending.

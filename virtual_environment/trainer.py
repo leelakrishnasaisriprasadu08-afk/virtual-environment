@@ -18,7 +18,7 @@ from .learner import Learner
 from .world import ACTION_SCHEMA_VERSION, OBSERVATION_SCHEMA_VERSION, SensorimotorWorld
 
 
-def make_world_for_level(level: int):
+def make_world_for_level(level: int, track: str = "agentic"):
     """Instantiates the simulation world corresponding to curriculum level."""
     if level == 1:
         return SensorimotorWorld()
@@ -33,6 +33,12 @@ def make_world_for_level(level: int):
         world_cls = FOUNDATION_WORLD_CLASSES.get(level)
         if world_cls is not None:
             return world_cls()
+        if 16 <= level <= 40:
+            from .intermediate_worlds import make_intermediate_world
+            return make_intermediate_world(level)
+        if 41 <= level <= 100:
+            from .specialization_worlds import make_specialization_world
+            return make_specialization_world(level, track=track)  # type: ignore[arg-type]
         raise ValueError(f"Level {level} environment is not yet implemented.")
 
 

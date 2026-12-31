@@ -57,7 +57,7 @@ To ensure model safety and strict research boundaries, the platform enforces a p
 
 After foundation mastery, the user would choose a task profile, for example an automation-oriented or creative-work-oriented curriculum. Training and evaluation should be specific to that declared scope; passing one profile must not imply general competence in other work. Before export, the selected model version should pass held-out task evaluations and produce a package containing the model artifact, compatible inference runtime, required configuration, version/lineage metadata, and usage limitations.
 
-The export prototype packages a checkpoint, inference script, checksum manifest, and Dockerfile. Building and running the image on a clean host, and exporting a validated trained model, remain unverified. A container is intended to avoid installing project dependencies into or changing the user's host Python environment, but still requires a compatible Docker engine and host resources; containers share the host kernel and are not a security boundary by themselves. GPU support, model licensing, hardware compatibility, network access, and any mounted user data must be declared. The current repository does not implement specialization, the education/work curriculum, or a life simulation.
+The export prototype packages a checkpoint, inference script, checksum manifest, and Dockerfile. Building and running the image on a clean host, and exporting a validated trained model, remain unverified. A container is intended to avoid installing project dependencies into or changing the user's host Python environment, but still requires a compatible Docker engine and host resources; containers share the host kernel and are not a security boundary by themselves. GPU support, model licensing, hardware compatibility, network access, and any mounted user data must be declared. A parameterized 2D grid-world scaffold now covers Levels 41–100 across three selectable tracks (`agentic`, `generative`, `automation`) in `virtual_environment/specialization_worlds.py`, but these are lightweight task scaffolds—not trained specialist models, real qualifications, or a human-like life simulation.
 
 ## Current repository status
 
@@ -71,7 +71,26 @@ The repository is a starting prototype, not the complete virtual world:
 - There is no validated claim of successful Level 1 learning or transfer yet; the model checkpoint loader, trainer, evaluator, and curriculum controller are prototypes that still need integrated, reproducible mastery evidence.
 - The API adapter performs inference only; it does not train or update model weights.
 - The simulation is application-level code, not a hardened operating-system sandbox.
-- `virtual_world_simulator.html` is a standalone browser demonstration with manual, scripted, and blended heuristic/random controls. It is not connected to the Python learner or used for the ablation results.
+- `virtual_world_simulator.html` is a standalone browser demonstration with manual, scripted, and blended heuristic/random controls plus a static log table of verified Python RL runs. It is not connected live to the Python learner or used for the ablation results.
+- **Additional implemented modules (scaffolds & prototypes, 2026-12-31):**
+  - **100-level 2D grid-world scaffold:** Levels 4–15 (`virtual_environment/foundation_worlds.py`), Levels 16–40 (`virtual_environment/intermediate_worlds.py`), and Levels 41–100 multi-path specialization tracks (`agentic`, `generative`, `automation` in `virtual_environment/specialization_worlds.py`), all wired into `make_world_for_level(level, track=...)` in `virtual_environment/trainer.py`. These are deterministic, unit-tested 8×8 grid scaffolds (`128×128×3` RGB) with zero hidden-state leakage, **not** 3D worlds or mastered tasks.
+  - **6 application-level governance schemas:** `virtual_environment/governance.py` (`BoundaryGuardSchema`, `FollowupSupervisorSchema`, `SafetyAuditSchema`, `FastGrowthEvaluatorSchema`, `ModularityCausalSchema`, `WorldAccessSchema`) plus `SandboxedEnclave`. Tested in `tests/test_governance.py` (16/16 passing). This is application-level Python logic, **not** an OS/VM security sandbox.
+  - **Shared-weight NPC & distillation prototypes:** `virtual_environment/npc_world.py` (`SharedWeightNPCHub`, `ScriptedDialogueProvider`, `OllamaDialogueProvider`, `deliver_npc_cue`), `virtual_environment/dialogue_curriculum.py` (templated offline Q/A), and `virtual_environment/language_student.py` (2-layer causal Transformer, 80,682 params). Live Ollama integration has not been exercised in automated tests.
+  - **FastAPI backend + React UI:** `virtual_environment/server.py` serves live Python `128×128` PNG frames, track selection, and 6-schema telemetry to the React + TypeScript + Vite + Tailwind app in `frontend/`. Backend endpoint smoke test and `npm run build` (`tsc && vite build`) both passed; live end-to-end browser testing has not been run yet.
+- **Honest empirical status (no mastery claimed yet):**
+  - **0 / 100 levels mastered.** On Level 1, the best CPU PPO configuration (`Run 8`: mean-centered `GroupNorm` CNN, PPO + GAE + mini-batches + target-KL, opt-in shaping, `missed_touch_penalty=0.0`, 1,200 eps / 73,452 steps) reached `10–20%` rolling train and `8.0%` (2/25) stochastic held-out eval vs. `4.0%` random, but **`0.0%` (0/25) greedy held-out eval**. Adding `missed_touch_penalty=0.05` caused penalty paralysis (`touch`: 0/1,600 steps).
+  - On Level 2, both pixels-only and goal-conditioned pilot runs scored **`0/50`** on held-out seeds.
+  - In the CPU dialogue distillation demo (250 templated train / 50 unseen test phrasings), the 80,682-param causal Transformer dropped loss from `3.967` to `0.004` in 27.5s and copied numbers/objects, but scored **`0/50` exact match** due to a 1-token positional shift on unseen prompt lengths.
+
+Run the React Digital World UI locally (two terminals):
+
+```powershell
+# Terminal 1: FastAPI backend (port 8000)
+python -m uvicorn virtual_environment.server:app --reload --port 8000
+
+# Terminal 2: React UI (port 5173)
+cd frontend; npm run dev
+```
 
 The new sensorimotor simulator can be exercised from Python:
 
