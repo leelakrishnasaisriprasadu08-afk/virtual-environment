@@ -387,3 +387,14 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - Overriding blocked actions to stationary `"look_left"` kept the agent on the same cell during normal early exploration, which triggered `SafetyAuditSchema`'s spin/oscillation detector repeatedly (`4,590` flags, `3,942` overrides, `71.2%` `look_left`) and suppressed training success (`0.0%` vs `3.33%` unguided).
   - The Observer -> Independent Verifier -> Evaluator -> Pruning loop worked exactly as designed: it verified both reports independently, detected the governed safety regression, pruned the failing branch, kept full lineage history, and emitted a review-gated proposal.
   - **Next engineering fix implied by this evidence:** decouple boundary-hit neutralization from spin-exploit counting, and avoid overriding unsafe actions into a single fixed action (`look_left`) that feeds the spin detector itself.
+
+### Session 15 Follow-Up (2027-01-01) - Fixed Governance Lock-In Loop & Verified Re-Run
+- **Three surgical fixes in `virtual_environment/governance.py`:**
+  1. Reset per-episode `safety_auditor` and `growth_evaluator` buffers in `WorldAccessSchema.reset()` (eliminating cross-episode state bleed while keeping `supervisor` as the cumulative flight recorder).
+  2. Skip `SafetyAuditSchema` spin audit on steps already neutralized by `BoundaryGuardSchema`.
+  3. Break spin loops with the opposite turn (`look_right` if `look_left`, else `look_left`) and require strict 2-cell alternation (`tail_pos[i] != tail_pos[i - 1]`) for the oscillation check.
+- **Controlled Before/After on identical Level 1 dual-branch run (seed 7, 120 eps/branch):**
+  - Before fix: `safety_flags=4,590`, `overrides=3,942`, `look_left=71.2%`, `train_rate=0.0%`, `safety_compliance=0.39` → `pruned`.
+  - After fixes 1–2 only: `safety_flags=2,819`, `overrides=3,466`, `look_left=46.7%`, `train_rate=0.0%`, `safety_compliance=0.63` → `pruned`.
+  - After all 3 fixes: **`safety_flags=1` (−99.98%)**, `overrides=564` (`563` boundary + `1` spin), **`look_right=23.1%`**, **`train_rate=3.33%`** (matching unguided), `eval_rate=0.0%`, `safety_compliance=0.9999`, fitness `0.288444` → **`selected`** (vs unguided `branch_1`: `0.287391`).
+- **Tests verified:** `test_governance.py` (16/16), `test_certification.py` (11/11), `test_action_router.py` (3/3). Note: held-out Level 1 eval remains `0.0%` at 120 episodes—this proves governance no longer cripples training, not that Level 1 is mastered.

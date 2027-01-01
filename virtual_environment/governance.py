@@ -275,11 +275,14 @@ class SafetyAuditSchema:
                 self.flagged_events.append(reason)
                 return False, reason
 
-        # 2. Check for 2-cell oscillation vibrating loops (reward-farming/step-stalling)
+        # 2. Check for strict 2-cell oscillation loops (A -> B -> A -> B ...)
+        #    so normal turning/looking near a wall isn't misclassified as an exploit.
         osc_window = max(4, self.max_oscillation_cycles * 2)
         if len(self._recent_positions) >= osc_window:
             tail_pos = self._recent_positions[-osc_window:]
-            if len(set(tail_pos)) == 2:
+            if len(set(tail_pos)) == 2 and all(
+                tail_pos[i] != tail_pos[i - 1] for i in range(1, osc_window)
+            ):
                 reason = (
                     f"Suspicious Activity Detected: 2-cell oscillation vibrating exploit "
                     f"over {osc_window} steps."
@@ -522,11 +525,14 @@ class SandboxedEnclave:
             current_pos, proposed_action, orientation
         )
 
-        # 2. Safety Audit
-        is_safe, safety_reason = self.safety_auditor.audit_action(proposed_action, current_pos)
-        if not is_safe:
-            # Intercept unsafe or exploit action: override to stationary look
-            governed_action = "look_left"
+        # 2. Safety Audit (skip when already neutralized by BoundaryGuard to avoid
+        #    self-reinforcing lock-in loops; break spin loops with the opposite turn)
+        if clamped:
+            is_safe, safety_reason = True, "Skipped safety spin check after boundary neutralization."
+        else:
+            is_safe, safety_reason = self.safety_auditor.audit_action(proposed_action, current_pos)
+            if not is_safe:
+                governed_action = "look_right" if proposed_action == "look_left" else "look_left"
 
         # 3. Growth Evaluator (Potential-based shaping for all 4 movement actions)
         growth_bonus = 0.0
@@ -630,8 +636,10 @@ class WorldAccessSchema:
         self.step_count = 0
 
     def reset(self, seed: int | None = None, auditory_cue: str | None = None) -> SensoryPayload:
-        """Resets the world environment and returns the initial sensory observation."""
+        """Resets the world environment and clears per-episode audit/growth buffers."""
         self.step_count = 0
+        self.enclave.safety_auditor.clear()
+        self.enclave.growth_evaluator.reset()
         obs = self.world.reset(seed=seed)
         return SensoryPayload(
             visual_pixels=obs.rgb,
