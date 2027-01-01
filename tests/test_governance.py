@@ -24,27 +24,58 @@ class GovernanceTests(unittest.TestCase):
             enclave.export_model_check()
 
     def test_level_10_completion_promotes_to_level_11_3d(self) -> None:
+        import json
+        from pathlib import Path
+        import tempfile
+        from virtual_environment.certification import compute_file_sha256
+
         enclave = SandboxedEnclave(certified_mastery_level=9)
         self.assertEqual(enclave.state, EnclaveState.LOCKED_FOUNDATION)
 
-        promoted = enclave.certify_level_completion(level=10, held_out_score=0.85, threshold=0.80)
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "best_model.pt"
+            ckpt.write_bytes(b"checkpoint-bytes")
+            manifest = Path(tmp) / "run_manifest.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "level": 10,
+                        "initialization_seed": 7,
+                        "total_episodes": 100,
+                        "total_steps": 4000,
+                        "train_seeds_range": [1, 100],
+                        "validation_seeds_range": [1000, 1024],
+                        "eval_seeds_range": [2000, 2024],
+                        "observation_schema_version": "2.0",
+                        "action_schema_version": "1.0",
+                        "goal_schema_version": "1.0",
+                        "final_eval_success_rate": 0.85,
+                        "checkpoint_path": str(ckpt),
+                        "checkpoint_sha256": compute_file_sha256(ckpt),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            promoted = enclave.certify_from_manifest(manifest, expected_level=10, threshold=0.80)
+
         self.assertTrue(promoted)
         self.assertEqual(enclave.state, EnclaveState.PROMOTED_LEVEL_11_3D)
-        # Should now allow export
         enclave.export_model_check()
-        # Bounds expanded to 3D
         self.assertEqual(enclave.boundary_guard.max_bounds, (10.0, 10.0, 10.0))
 
     def test_boundary_guard_schema_clamps_out_of_bounds_action(self) -> None:
         guard = BoundaryGuardSchema(min_bounds=(0.0, 0.0, 0.0), max_bounds=(7.0, 7.0, 0.0))
-        # Facing North (0, -1) from (3, 0) -> next would be (3, -1)
+        # Facing North (0, -1) from (3, 0) -> next would be (3, -1): must be neutralized
         action, clamped, reason = guard.check_boundary(current_pos=(3, 0), action="move_forward", orientation=0)
         self.assertTrue(clamped)
+        self.assertNotEqual(action, "move_forward")
+        self.assertEqual(action, "look_left")
         self.assertIn("Boundary Guard Intercept", reason)
 
         # In-bounds move
         action, clamped, reason = guard.check_boundary(current_pos=(3, 3), action="move_forward", orientation=0)
         self.assertFalse(clamped)
+        self.assertEqual(action, "move_forward")
 
     def test_followup_supervisor_tracks_trajectory(self) -> None:
         supervisor = FollowupSupervisorSchema()
@@ -99,6 +130,8 @@ class GovernanceTests(unittest.TestCase):
             target_pos=(3, 3),
         )
         self.assertTrue(report.boundary_violation)
+        self.assertNotEqual(action, "move_forward")
+        self.assertEqual(action, "look_left")
         self.assertTrue(report.is_safe)
         self.assertEqual(report.step, 1)
 

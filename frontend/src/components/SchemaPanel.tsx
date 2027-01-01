@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Activity,
   Box,
@@ -16,7 +17,7 @@ interface Props {
   telemetry: Telemetry;
   container: ContainerStatus;
   exportMessage: string | null;
-  onCertifyLevel10: () => void;
+  onVerifyManifest: (manifestPath: string) => void;
   onExportCheck: () => void;
 }
 
@@ -24,10 +25,11 @@ export function SchemaPanel({
   telemetry,
   container,
   exportMessage,
-  onCertifyLevel10,
+  onVerifyManifest,
   onExportCheck,
 }: Props) {
   const promoted = container.state === "PROMOTED_LEVEL_11_3D";
+  const [manifestPath, setManifestPath] = useState("checkpoints/run_manifest.json");
 
   return (
     <div className="space-y-4">
@@ -42,7 +44,7 @@ export function SchemaPanel({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-bold text-white">
             <Box className="w-4 h-4 text-amber-400" />
-            Containment Enclave (App-Level)
+            App-Level Guard (NOT OS Sandbox)
           </div>
           <span
             className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 ${
@@ -55,6 +57,10 @@ export function SchemaPanel({
             {container.state}
           </span>
         </div>
+
+        <p className="text-[10px] text-amber-300/90 bg-slate-950/70 border border-amber-900/50 rounded-lg px-2.5 py-1.5 leading-snug">
+          Enforcement: <strong>application-level Python wrapper only</strong>. OS, network, filesystem, and process isolation are <strong>not active</strong>.
+        </p>
 
         <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
           <div className="bg-slate-950/60 p-2 rounded-lg border border-slate-800">
@@ -81,19 +87,31 @@ export function SchemaPanel({
           </div>
         </div>
 
-        <div className="flex gap-2">
-          <button
-            onClick={onExportCheck}
-            className="flex-1 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold py-1.5 rounded-lg text-white transition"
-          >
-            Test Export Lock
-          </button>
-          <button
-            onClick={onCertifyLevel10}
-            className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold py-1.5 rounded-lg text-white transition"
-          >
-            Simulate L10 Pass
-          </button>
+        <div className="space-y-2">
+          <label className="text-[10px] text-slate-400 block">
+            Reproducible Evaluation Manifest (client scores rejected):
+          </label>
+          <input
+            type="text"
+            value={manifestPath}
+            onChange={(e) => setManifestPath(e.target.value)}
+            placeholder="checkpoints/run_manifest.json"
+            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <div className="flex gap-2">
+            <button
+              onClick={onExportCheck}
+              className="flex-1 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold py-1.5 rounded-lg text-white transition"
+            >
+              Test Export Lock
+            </button>
+            <button
+              onClick={() => onVerifyManifest(manifestPath)}
+              className="flex-1 bg-blue-600 hover:bg-blue-500 text-xs font-semibold py-1.5 rounded-lg text-white transition"
+            >
+              Verify Manifest (L10)
+            </button>
+          </div>
         </div>
 
         {exportMessage && (

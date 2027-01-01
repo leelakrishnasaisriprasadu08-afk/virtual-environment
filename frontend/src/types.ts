@@ -44,6 +44,15 @@ export interface Telemetry {
   causal_state: Record<string, unknown>;
 }
 
+export interface ContainmentCapabilities {
+  enforcement_layer: string;
+  os_sandbox_active: boolean;
+  network_isolation: boolean;
+  filesystem_isolation: boolean;
+  process_isolation: boolean;
+  note: string;
+}
+
 export interface ContainerStatus {
   state: string;
   certified_level: number;
@@ -52,6 +61,7 @@ export interface ContainerStatus {
   bounds_max: number[];
   checkpoint_exists: boolean;
   export_package_exists: boolean;
+  containment?: ContainmentCapabilities;
 }
 
 export interface WorldSnapshot {

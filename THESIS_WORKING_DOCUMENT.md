@@ -350,3 +350,25 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - **Empirical mastery remains `0 / 100`:** Level 1 best stabilized PPO run (`Run 8`, 1,200 eps / 73,452 steps) reached `10–20%` rolling train and `8.0%` (2/25) stochastic eval vs. `4.0%` random, but **`0.0%` (0/25) greedy held-out eval**. `Run 9` (`missed_touch_penalty=0.05`) caused penalty paralysis (`touch: 0/1,600`).
   - **Language student:** 2-layer causal Transformer (`80,682` params) lowered loss `3.967 → 0.004` in 27.5s on CPU, but unseen phrasing exact-match remained **`0/50`** due to a 1-token positional shift on variable-length prompts.
   - **Scope boundaries:** Worlds are lightweight 2D `8×8` pixel-grid scaffolds (not 3D physics); `SandboxedEnclave` is application-level Python code (not OS/VM containment); Docker image build/run, live Ollama NPC tests, and live browser QA of the React + FastAPI stack are still pending.
+
+### Session 14 (2027-01-01) - Trustworthy Foundation, Action Routing & Monitoring Loop
+- **Removed Client-Controlled Certification & Enforced Reproducible Manifests:**
+  - Added `virtual_environment/certification.py` (`verify_evaluation_manifest`, `VerifiedEvaluation`, `compute_file_sha256`): validates JSON structure, required reproducibility/schema fields, strictly disjoint `train`/`validation`/`eval` seed ranges, minimum eval episodes, finite score in `[0.0, 1.0]`, level match, existing checkpoint file, and SHA-256 checksum match.
+  - Hardened `SandboxedEnclave` in `virtual_environment/governance.py`: legacy `certify_level_completion()` now raises `PermissionError`; promotion requires `certify_from_manifest()` or an authentic `VerifiedEvaluation` token.
+  - Hardened `virtual_environment/server.py`: removed `certified_level` from `ResetRequest` and `held_out_score` from `CertifyRequest` (`extra="forbid"`), preserved server-owned enclave state across resets, and returned `403` on failed manifest verification.
+  - Updated `frontend/src/components/SchemaPanel.tsx` and `frontend/src/App.tsx`: removed the fake "Simulate L10 Pass" button and replaced it with manifest verification (`Verify Manifest (L10)`) plus an explicit **App-Level Guard (NOT OS Sandbox)** banner (`tsc && vite build` passed in 13.55s).
+- **Fixed Boundary Interception & Separated Containment Layers:**
+  - `BoundaryGuardSchema.check_boundary()` now neutralizes out-of-bounds movement actions to `"look_left"` instead of returning the violating action unchanged.
+  - Added `get_containment_capabilities()` explicitly declaring `enforcement_layer: "application-level-python-wrapper"` with `os_sandbox_active: False`, `network_isolation: False`, `filesystem_isolation: False`, and `process_isolation: False`.
+- **Governed Training Pipeline (`ActionRouter`):**
+  - Added `virtual_environment/action_router.py` (`ActionRouter`, `UnguidedActionRouter`, `GovernedActionRouter`, `TraceLogger`, `TransitionRecord`) and wired it into `virtual_environment/trainer.py`.
+  - Records `proposed_action`, `governed_action`, `base_reward`, `growth_bonus`, `total_reward`, outcomes, and schema decisions to `interaction_trace.jsonl`. Monitoring evidence is strictly read-only (`makes_developmental_decisions: False`).
+- **Observer -> Reporter -> Independent Verifier -> Governance Loop:**
+  - Added `virtual_environment/monitoring_loop.py` (`observe_from_artifacts`, `TinyMonitorModel`, `IndependentReportVerifier`, `GovernanceReportEvaluator`, `run_monitoring_loop`).
+  - Note: `TinyMonitorModel` is a lightweight deterministic rule-based reporter (not a learned neural monitor). `IndependentReportVerifier` recomputes all metrics from raw manifest/trace files to catch tampered/inaccurate reports, and `GovernanceReportEvaluator` always keeps `requires_verified_manifest=True`.
+- **Verified Tests (34/34 passing):**
+  - `tests/test_certification.py`: **11/11 passed**
+  - `tests/test_governance.py`: **16/16 passed**
+  - `tests/test_action_router.py`: **3/3 passed**
+  - `tests/test_trainer.py`: **1/1 passed**
+  - `tests/test_monitoring_loop.py`: **3/3 passed**

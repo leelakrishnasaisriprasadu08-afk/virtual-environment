@@ -17,9 +17,10 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
-from .governance import SandboxedEnclave, WorldAccessSchema
+from .certification import ManifestVerificationError
+from .governance import SandboxedEnclave, WorldAccessSchema, get_containment_capabilities
 from .specialization_worlds import list_tracks, stage_for_level
 from .trainer import make_world_for_level
 from .world import Action, _ACTIONS
@@ -66,14 +67,14 @@ class SessionState:
         self.access: WorldAccessSchema = WorldAccessSchema(self.world, self.enclave)
         self.access.reset(seed=42)
 
-    def reset(self, level: int, track: str, seed: int, certified_level: int = 1) -> dict[str, Any]:
+    def reset(self, level: int, track: str, seed: int) -> dict[str, Any]:
         self.level = level
         self.track = track
         self.seed = seed
         self.total_reward = 0.0
         self.done = False
         self.world = make_world_for_level(level, track=track)
-        self.enclave = SandboxedEnclave(certified_mastery_level=certified_level)
+        # Preserve server-owned enclave certification; clients can never elevate it via reset.
         self.access = WorldAccessSchema(self.world, self.enclave)
         payload = self.access.reset(
             seed=seed,
@@ -125,6 +126,7 @@ class SessionState:
                 "bounds_max": list(self.enclave.boundary_guard.max_bounds),
                 "checkpoint_exists": Path("checkpoints/best_model.pt").exists(),
                 "export_package_exists": Path("exported_model/manifest.json").exists(),
+                "containment": get_containment_capabilities(),
             },
         }
 
@@ -133,19 +135,22 @@ session = SessionState()
 
 
 class ResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     level: int = 1
     track: str = "agentic"
     seed: int = 42
-    certified_level: int = 1
 
 
 class StepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     action: str
 
 
 class CertifyRequest(BaseModel):
-    level: int = 10
-    held_out_score: float = 0.85
+    """Requires a reproducible evaluation manifest path; raw scores are rejected."""
+    model_config = ConfigDict(extra="forbid")
+    manifest_path: str
+    expected_level: int = 10
 
 
 @app.get("/api/meta")
@@ -154,8 +159,9 @@ def get_meta() -> dict[str, Any]:
         "total_levels": 100,
         "actions": sorted(_ACTIONS),
         "tracks": [asdict(t) for t in list_tracks()],
+        "containment": get_containment_capabilities(),
         "schemas": [
-            {"id": 1, "name": "BoundaryGuardSchema", "role": "2D/3D spatial bounds & clamping"},
+            {"id": 1, "name": "BoundaryGuardSchema", "role": "2D/3D spatial bounds & neutralization"},
             {"id": 2, "name": "FollowupSupervisorSchema", "role": "Shadow flight recorder & idle telemetry"},
             {"id": 3, "name": "SafetyAuditSchema", "role": "Illegal action & loop exploit defense"},
             {"id": 4, "name": "FastGrowthEvaluatorSchema", "role": "Potential-based shaping & velocity"},
@@ -172,7 +178,6 @@ def reset_world(req: ResetRequest) -> dict[str, Any]:
             level=req.level,
             track=req.track,
             seed=req.seed,
-            certified_level=req.certified_level,
         )
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
@@ -188,11 +193,16 @@ def step_world(req: StepRequest) -> dict[str, Any]:
 
 @app.post("/api/certify")
 def certify_level(req: CertifyRequest) -> dict[str, Any]:
-    passed = session.enclave.certify_level_completion(
-        level=req.level,
-        held_out_score=req.held_out_score,
-        threshold=0.80,
-    )
+    try:
+        passed = session.enclave.certify_from_manifest(
+            manifest_path=req.manifest_path,
+            expected_level=req.expected_level,
+            threshold=0.80,
+            min_eval_episodes=20,
+        )
+    except (ManifestVerificationError, PermissionError, ValueError) as err:
+        raise HTTPException(status_code=403, detail=str(err)) from err
+
     return {
         "passed": passed,
         "enclave_state": session.enclave.state.value,

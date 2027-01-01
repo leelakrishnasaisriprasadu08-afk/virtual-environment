@@ -393,3 +393,10 @@ This snapshot records only what is **implemented and verified in the repository*
 - **Language student:** Loss dropped `3.967 → 0.004` on 250 templated CPU samples, but unseen test exact-match is **0/50** (1-token positional drift).
 - **Not a 3D engine or OS sandbox:** All 100 worlds are 2D `8×8` grid scaffolds rendered as `128×128×3` RGB bytes, and `SandboxedEnclave` is an application-level Python wrapper.
 - **Unverified integrations:** Docker export image build/run, live Ollama NPC generation in automated tests, live two-server browser check of `frontend/` against `server.py`, and cloud GPU scaling are all pending.
+
+### Trustworthy Foundation Addendum (2027-01-01)
+- **Manifest-backed certification:** `virtual_environment/certification.py` blocks client-supplied scores and requires disjoint seeds, schema versions, minimum eval episodes, existing checkpoint, and SHA-256 verification. `server.py` uses `extra="forbid"` and `403` on failed verification; the React UI removed "Simulate L10 Pass".
+- **Boundary & containment honesty:** `BoundaryGuardSchema.check_boundary()` now neutralizes out-of-bounds moves to `"look_left"`. `get_containment_capabilities()` explicitly declares `application-level-python-wrapper` (`os_sandbox_active=False`, no network/filesystem/process isolation).
+- **Governed training pipeline:** `virtual_environment/action_router.py` separates `UnguidedActionRouter` (baseline) and `GovernedActionRouter`, logging `proposed_action`, `governed_action`, rewards, outcomes, and schema decisions to `interaction_trace.jsonl`.
+- **Observer-Reporter-Verifier-Governance loop:** `virtual_environment/monitoring_loop.py` produces deterministic evidence-based reports (`TinyMonitorModel`), independently recomputes metrics from disk (`IndependentReportVerifier`), and gates directions via `GovernanceReportEvaluator` (always requiring verified manifests for promotion).
+- **Tests verified:** `test_certification.py` (11/11), `test_governance.py` (16/16), `test_action_router.py` (3/3), `test_trainer.py` (1/1), `test_monitoring_loop.py` (3/3), and `frontend` `tsc && vite build` (0 errors).

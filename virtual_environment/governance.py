@@ -20,13 +20,34 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .certification import (
+    ManifestVerificationError,
+    VerifiedEvaluation,
+    verify_evaluation_manifest,
+)
 from .world import Action, _ACTIONS, _DIRECTIONS
 
 
 class EnclaveState(str, Enum):
-    """Containment lifecycle states for the learner."""
-    LOCKED_FOUNDATION = "LOCKED_FOUNDATION"      # Levels 1 to 10: Strict quarantine
-    PROMOTED_LEVEL_11_3D = "PROMOTED_LEVEL_11_3D"  # Level 11+: Promoted to 3D Sandbox World
+    """Application-level containment lifecycle states for the learner."""
+    LOCKED_FOUNDATION = "LOCKED_FOUNDATION"      # Levels 1 to 10: Application-level lock
+    PROMOTED_LEVEL_11_3D = "PROMOTED_LEVEL_11_3D"  # Level 11+: Unlocked after verified L10 manifest
+
+
+def get_containment_capabilities() -> dict[str, Any]:
+    """Explicitly separates application-level guards from genuine OS sandboxing."""
+    return {
+        "enforcement_layer": "application-level-python-wrapper",
+        "os_sandbox_active": False,
+        "network_isolation": False,
+        "filesystem_isolation": False,
+        "process_isolation": False,
+        "note": (
+            "SandboxedEnclave enforces action, boundary, and export-gate rules "
+            "inside Python only. It does NOT provide OS, VM, container, network, "
+            "or filesystem isolation."
+        ),
+    }
 
 
 @dataclass
@@ -109,10 +130,11 @@ class BoundaryGuardSchema:
 
         if not self.is_within_bounds((next_x, next_y, next_z)):
             self.violation_count += 1
+            safe_action: Action = "look_left"
             return (
-                action,
+                safe_action,
                 True,
-                f"Boundary Guard Intercept: Target ({next_x:.1f}, {next_y:.1f}, {next_z:.1f}) exceeds sandbox.",
+                f"Boundary Guard Intercept: Target ({next_x:.1f}, {next_y:.1f}, {next_z:.1f}) exceeds sandbox; neutralized to '{safe_action}'.",
             )
 
         return action, False, "Inside sandbox parameters."
@@ -398,6 +420,7 @@ class SandboxedEnclave:
 
     def __init__(self, certified_mastery_level: int = 1) -> None:
         self.certified_level = certified_mastery_level
+        self.verified_certifications: list[dict[str, Any]] = []
         self.state = (
             EnclaveState.PROMOTED_LEVEL_11_3D
             if certified_mastery_level >= 10
@@ -412,14 +435,55 @@ class SandboxedEnclave:
         self.growth_evaluator = FastGrowthEvaluatorSchema()
         self.causal_tracker = ModularityCausalSchema()
 
-    def certify_level_completion(self, level: int, held_out_score: float, threshold: float = 0.80) -> bool:
-        """Evaluates mastery gate to advance certification toward Level 10 promotion."""
-        if held_out_score >= threshold:
-            self.certified_level = max(self.certified_level, level)
+    def certify_from_verified_evaluation(
+        self,
+        verified: VerifiedEvaluation,
+        threshold: float = 0.80,
+    ) -> bool:
+        """Advances certification ONLY from an authentic VerifiedEvaluation token."""
+        if not isinstance(verified, VerifiedEvaluation) or not verified.is_authentic():
+            raise PermissionError(
+                "Certification bypass blocked: an authentic VerifiedEvaluation from "
+                "verify_evaluation_manifest() is required."
+            )
+        if verified.held_out_score >= threshold:
+            self.certified_level = max(self.certified_level, verified.level)
+            self.verified_certifications.append(
+                {
+                    "level": verified.level,
+                    "held_out_score": verified.held_out_score,
+                    "eval_episodes": verified.eval_episodes,
+                    "manifest_path": verified.manifest_path,
+                    "checkpoint_sha256": verified.checkpoint_sha256,
+                }
+            )
             if self.certified_level >= 10:
                 self.promote_to_level_11_3d()
             return True
         return False
+
+    def certify_from_manifest(
+        self,
+        manifest_path: str | Path,
+        expected_level: int,
+        threshold: float = 0.80,
+        min_eval_episodes: int = 20,
+    ) -> bool:
+        """Verifies a reproducible evaluation manifest on disk and certifies if it passes."""
+        verified = verify_evaluation_manifest(
+            manifest_path=manifest_path,
+            expected_level=expected_level,
+            min_eval_episodes=min_eval_episodes,
+        )
+        return self.certify_from_verified_evaluation(verified, threshold=threshold)
+
+    def certify_level_completion(self, level: int, held_out_score: float, threshold: float = 0.80) -> bool:
+        """Blocked legacy API: raw unverified scores can no longer certify mastery."""
+        del level, held_out_score, threshold
+        raise PermissionError(
+            "Direct score certification is disabled. Use certify_from_manifest() "
+            "or certify_from_verified_evaluation() with a reproducible evaluation manifest."
+        )
 
     def promote_to_level_11_3d(self) -> None:
         """Promotes model to the 3D Sandbox World after formal Level 10 completion."""
@@ -516,6 +580,8 @@ class SandboxedEnclave:
         return {
             "enclave_state": self.state.value,
             "certified_level": self.certified_level,
+            "verified_certifications": len(self.verified_certifications),
+            "containment": get_containment_capabilities(),
             "boundary_violations": self.boundary_guard.violation_count,
             "followup": self.supervisor.get_trajectory_summary(),
             "safety": self.safety_auditor.get_audit_summary(),

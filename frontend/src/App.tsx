@@ -114,17 +114,21 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [sendAction]);
 
-  const handleCertify = async () => {
+  const handleVerifyManifest = async (manifestPath: string) => {
     const res = await fetch("/api/certify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ level: 10, held_out_score: 0.85 }),
+      body: JSON.stringify({ manifest_path: manifestPath, expected_level: 10 }),
     });
     const data = await res.json();
+    if (!res.ok) {
+      setExportMessage(`Rejected (${res.status}): ${data.detail || "Manifest verification failed."}`);
+      return;
+    }
     setExportMessage(
       data.passed
-        ? `Promoted to ${data.enclave_state} (bounds [${data.bounds_max.join(", ")}])`
-        : "Certification threshold not met."
+        ? `Verified & promoted to ${data.enclave_state} (bounds [${data.bounds_max.join(", ")}])`
+        : "Manifest verified, but held-out score did not meet threshold (0.80)."
     );
     if (snapshot) {
       setSnapshot({
@@ -325,7 +329,7 @@ export default function App() {
                 telemetry={snapshot.telemetry}
                 container={snapshot.container}
                 exportMessage={exportMessage}
-                onCertifyLevel10={() => void handleCertify()}
+                onVerifyManifest={(path) => void handleVerifyManifest(path)}
                 onExportCheck={() => void handleExportCheck()}
               />
             </div>

@@ -11,6 +11,12 @@ from typing import Any
 
 import torch
 
+from .action_router import (
+    ActionRouter,
+    GovernedActionRouter,
+    TraceLogger,
+    UnguidedActionRouter,
+)
 from .baselines import ScriptedVisualPolicy
 from .curriculum import CurriculumController
 from .goals import GOAL_SCHEMA_VERSION
@@ -76,6 +82,9 @@ class RunManifest:
     final_eval_success_rate: float
     checkpoint_path: str
     history: list[dict[str, Any]]
+    action_mode: str = "unguided"
+    trace_path: str | None = None
+    monitoring_evidence: dict[str, Any] | None = None
 
 
 class WorldTrainer:
@@ -92,9 +101,21 @@ class WorldTrainer:
         load_existing_checkpoint: bool = False,
         goal_conditioned: bool = False,
         initialization_seed: int = 0,
+        governed: bool = False,
+        router: ActionRouter | None = None,
+        record_trace: bool = True,
     ) -> None:
         self.level = level
         self.world = world or make_world_for_level(level)
+        self.governed = governed
+        self.record_trace = record_trace
+        if router is not None:
+            self.router: ActionRouter = router
+            self.governed = router.mode == "governed"
+        elif governed:
+            self.router = GovernedActionRouter(self.world)
+        else:
+            self.router = UnguidedActionRouter(self.world)
         self.goal_conditioned = goal_conditioned
         self.initialization_seed = initialization_seed
         if goal_conditioned and level == 3:
@@ -168,80 +189,92 @@ class WorldTrainer:
         }
 
         best_checkpoint_path = self.checkpoint_dir / "best_model.pt"
+        trace_file = self.checkpoint_dir / "interaction_trace.jsonl" if self.record_trace else None
+        logger = TraceLogger(trace_file) if trace_file is not None else None
 
         if verbose:
             print(f"=== Starting Training from Scratch ({episodes} episodes) ===")
-            print(f"Hardware: {platform.processor() or 'CPU'} | Device: {self.learner.device}")
+            print(f"Mode: {self.router.mode} | Hardware: {platform.processor() or 'CPU'} | Device: {self.learner.device}")
             print(f"Checkpoints: {self.checkpoint_dir.resolve()}\n")
 
-        for ep in range(1, episodes + 1):
-            seed = train_seed_start + ep
-            obs = self.world.reset(seed=seed)
-            done = False
-            ep_reward = 0.0
+        try:
+            for ep in range(1, episodes + 1):
+                seed = train_seed_start + ep
+                obs = self.router.reset(seed=seed)
+                done = False
+                ep_reward = 0.0
+                success = False
 
-            while not done:
-                action = self.learner.act(obs, record=True, deterministic=False)
-                obs, reward, done, info = self.world.step(action)
-                self.learner.record_feedback(reward, done)
-                ep_reward += reward
-                total_steps += 1
-                if done:
-                    break
+                while not done:
+                    action = self.learner.act(obs, record=True, deterministic=False)
+                    obs, record = self.router.step(action, episode=ep, seed=seed)
+                    if logger is not None:
+                        logger.log(record)
+                    self.learner.record_feedback(record.total_reward, record.done)
+                    ep_reward += record.total_reward
+                    done = record.done
+                    success = record.success
+                    total_steps += 1
+                    if done:
+                        break
 
-            success = bool(info.get("success", False))
-            recent_successes.append(1 if success else 0)
-            if len(recent_successes) > 30:
-                recent_successes.pop(0)
-            rolling_rate = sum(recent_successes) / len(recent_successes)
+                recent_successes.append(1 if success else 0)
+                if len(recent_successes) > 30:
+                    recent_successes.pop(0)
+                rolling_rate = sum(recent_successes) / len(recent_successes)
 
-            # Update weights via policy gradient backpropagation
-            if ep % batch_episodes == 0 or ep == episodes:
-                loss_info = self.learner.update()
-            else:
-                loss_info = last_loss_info
+                # Update weights via policy gradient backpropagation
+                if ep % batch_episodes == 0 or ep == episodes:
+                    loss_info = self.learner.update()
+                else:
+                    loss_info = last_loss_info
 
-            last_loss_info = loss_info
+                last_loss_info = loss_info
 
-            eval_rate = None
-            eval_steps = None
-            # Use validation seeds for checkpoint selection; final test seeds stay untouched.
-            if ep % eval_interval == 0 or ep == episodes:
-                eval_rate, eval_steps = self.evaluate(
-                    num_episodes=eval_episodes, seed_start=eval_seed_start
-                )
-                if eval_rate > best_eval_rate:
-                    best_eval_rate = eval_rate
-                    self.learner.save_checkpoint(
-                        best_checkpoint_path,
-                        metadata={
-                            "episode": ep,
-                            "eval_success_rate": eval_rate,
-                            "eval_mean_steps": eval_steps,
-                        },
+                eval_rate = None
+                eval_steps = None
+                # Use validation seeds for checkpoint selection; final test seeds stay untouched.
+                if ep % eval_interval == 0 or ep == episodes:
+                    eval_rate, eval_steps = self.evaluate(
+                        num_episodes=eval_episodes, seed_start=eval_seed_start
                     )
+                    if eval_rate > best_eval_rate:
+                        best_eval_rate = eval_rate
+                        self.learner.save_checkpoint(
+                            best_checkpoint_path,
+                            metadata={
+                                "episode": ep,
+                                "eval_success_rate": eval_rate,
+                                "eval_mean_steps": eval_steps,
+                            },
+                        )
 
-            metric = TrainingMetrics(
-                episode=ep,
-                total_steps=total_steps,
-                train_reward=ep_reward,
-                train_success=success,
-                rolling_success_rate=rolling_rate,
-                loss=loss_info.get("total_loss", 0.0),
-                policy_loss=loss_info.get("policy_loss", 0.0),
-                value_loss=loss_info.get("value_loss", 0.0),
-                eval_success_rate=eval_rate,
-                eval_mean_steps=eval_steps,
-                elapsed_seconds=time.perf_counter() - start_time,
-            )
-            history.append(metric)
-
-            if verbose and (ep % eval_interval == 0 or ep == episodes or ep == 1):
-                eval_str = f"| Validation: {eval_rate:.1%}" if eval_rate is not None else ""
-                print(
-                    f"Ep {ep:3d}/{episodes} | Steps: {total_steps:5d} | "
-                    f"Rolling Train: {rolling_rate:.1%} | Loss: {metric.loss:.4f} {eval_str}"
+                metric = TrainingMetrics(
+                    episode=ep,
+                    total_steps=total_steps,
+                    train_reward=ep_reward,
+                    train_success=success,
+                    rolling_success_rate=rolling_rate,
+                    loss=loss_info.get("total_loss", 0.0),
+                    policy_loss=loss_info.get("policy_loss", 0.0),
+                    value_loss=loss_info.get("value_loss", 0.0),
+                    eval_success_rate=eval_rate,
+                    eval_mean_steps=eval_steps,
+                    elapsed_seconds=time.perf_counter() - start_time,
                 )
+                history.append(metric)
+
+                if verbose and (ep % eval_interval == 0 or ep == episodes or ep == 1):
+                    eval_str = f"| Validation: {eval_rate:.1%}" if eval_rate is not None else ""
+                    print(
+                        f"Ep {ep:3d}/{episodes} | Steps: {total_steps:5d} | "
+                        f"Rolling Train: {rolling_rate:.1%} | Loss: {metric.loss:.4f} {eval_str}"
+                    )
+        finally:
+            if logger is not None:
+                logger.close()
+
+        evidence = self.router.get_evidence()
 
         final_checkpoint_path = self.checkpoint_dir / "final_model.pt"
         self.learner.save_checkpoint(
@@ -279,6 +312,9 @@ class WorldTrainer:
             final_eval_success_rate=final_eval_rate,
             checkpoint_path=str(best_checkpoint_path.resolve()),
             history=[asdict(m) for m in history],
+            action_mode=self.router.mode,
+            trace_path=str(trace_file.resolve()) if trace_file is not None else None,
+            monitoring_evidence=evidence,
         )
 
         manifest_path = self.checkpoint_dir / "run_manifest.json"
