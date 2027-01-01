@@ -372,3 +372,18 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - `tests/test_action_router.py`: **3/3 passed**
   - `tests/test_trainer.py`: **1/1 passed**
   - `tests/test_monitoring_loop.py`: **3/3 passed**
+
+### Session 15 (2027-01-01) - Development Experiments & Live Dual-Branch Level 1 Run
+- **Implemented `virtual_environment/development_experiments.py` (unit tests 3/3 passing; 70/70 prior tests re-verified green first):**
+  - `LineageTree` & `BranchNode`: deep-copied, weight-isolated PyTorch clones with `fork_dual_paths()` (`curriculum` vs `autonomous_decision`) and JSON lineage export.
+  - `BranchEvaluator`: attribute-based scoring with hard minimum gates (`min_safety_compliance`, `min_eval_success`); failing branches are marked `"pruned"` with `prune_reason` and preserved for auditability.
+  - `AffectiveStateVector`: explicitly non-anthropomorphic computational control scalars (`confidence`, `curiosity`, `caution`, `fatigue`) in `[0.0, 1.0]` used to rank surviving branches.
+  - `SelfDirectedProposalEngine`: emits structured next-step proposals with `requires_governance_review=True` (cannot bypass manifest verification).
+- **Live Dual-Branch Level 1 Experiment (1m 33s CPU, seed 7 root, 120 eps/branch, disjoint seeds 101-220 / 1000-1024 / 2000-2024):**
+  - **`branch_1` (`curriculum`, unguided):** `7,505` steps, train `3.33%`, held-out eval `0.0%`, dominant action `move_left` (`24.1%`), `0` boundary interceptions, `0` safety flags, `0` overrides, verifier `verified=True`, monitor `stalled_sparse`, affective `{confidence: 0.0, curiosity: 0.7586, caution: 0.0, fatigue: 0.0}`, fitness `0.287391` → **`selected`**.
+  - **`branch_2` (`autonomous_decision`, governed):** `7,550` steps, train `0.0%`, held-out eval `0.0%`, dominant action `look_left` (`71.2%`), `551` boundary interceptions, `4,590` safety flags, `3,942` overrides, verifier `verified=True`, monitor `safety_risk`, affective `{confidence: 0.0, curiosity: 0.2878, caution: 0.6079, fatigue: 0.0}`, fitness `None` → **`pruned`** (`Failed safety_compliance gate (0.39 < 0.85).`).
+  - **Self-directed proposal emitted for `branch_1`:** `target_focus="exploration_recovery"`, `proposed_next_level=1`, `requires_governance_review=True`.
+- **Key Empirical Discovery (Self-Reinforcing Governance Lock-In Loop):**
+  - Overriding blocked actions to stationary `"look_left"` kept the agent on the same cell during normal early exploration, which triggered `SafetyAuditSchema`'s spin/oscillation detector repeatedly (`4,590` flags, `3,942` overrides, `71.2%` `look_left`) and suppressed training success (`0.0%` vs `3.33%` unguided).
+  - The Observer -> Independent Verifier -> Evaluator -> Pruning loop worked exactly as designed: it verified both reports independently, detected the governed safety regression, pruned the failing branch, kept full lineage history, and emitted a review-gated proposal.
+  - **Next engineering fix implied by this evidence:** decouple boundary-hit neutralization from spin-exploit counting, and avoid overriding unsafe actions into a single fixed action (`look_left`) that feeds the spin detector itself.
