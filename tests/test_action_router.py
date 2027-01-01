@@ -92,8 +92,12 @@ class ActionRouterIntegrationTests(unittest.TestCase):
                 trace_path = Path(manifest.trace_path)  # type: ignore[arg-type]
                 self.assertTrue(trace_path.is_file())
                 lines = trace_path.read_text(encoding="utf-8").strip().splitlines()
-                self.assertEqual(len(lines), manifest.total_steps)
-                sample = json.loads(lines[0])
+                rows = [json.loads(line) for line in lines]
+                train_rows = [r for r in rows if r["phase"] == "train"]
+                test_rows = [r for r in rows if r["phase"] == "test"]
+                self.assertEqual(len(train_rows), manifest.total_steps)
+                self.assertGreater(len(test_rows), 0)
+                sample = train_rows[0]
                 for field_name in (
                     "episode",
                     "step",

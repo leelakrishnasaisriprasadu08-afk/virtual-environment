@@ -141,8 +141,10 @@ class CertificationBypassTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             CertifyRequest(level=10, held_out_score=0.99)  # type: ignore[call-arg]
         with self.assertRaises(HTTPException) as ctx:
-            certify_level(CertifyRequest(manifest_path="nonexistent_manifest.json", expected_level=10))
+            certify_level(CertifyRequest(artifact_id="nonexistent_artifact", expected_level=10))
         self.assertEqual(ctx.exception.status_code, 403)
+        with self.assertRaises(ValidationError):
+            CertifyRequest(manifest_path="arbitrary/path.json", expected_level=10)  # type: ignore[call-arg]
 
     def test_boundary_interception_neutralizes_out_of_bounds_move(self) -> None:
         guard = BoundaryGuardSchema(min_bounds=(0.0, 0.0, 0.0), max_bounds=(7.0, 7.0, 0.0))

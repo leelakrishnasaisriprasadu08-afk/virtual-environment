@@ -29,7 +29,7 @@ export function SchemaPanel({
   onExportCheck,
 }: Props) {
   const promoted = container.state === "PROMOTED_LEVEL_11_3D";
-  const [manifestPath, setManifestPath] = useState("checkpoints/run_manifest.json");
+  const [manifestPath, setManifestPath] = useState("level10_verified_run");
 
   return (
     <div className="space-y-4">
@@ -89,13 +89,13 @@ export function SchemaPanel({
 
         <div className="space-y-2">
           <label className="text-[10px] text-slate-400 block">
-            Reproducible Evaluation Manifest (client scores rejected):
+            Server-Owned Artifact ID (paths &amp; raw scores rejected):
           </label>
           <input
             type="text"
             value={manifestPath}
             onChange={(e) => setManifestPath(e.target.value)}
-            placeholder="checkpoints/run_manifest.json"
+            placeholder="level10_verified_run"
             className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <div className="flex gap-2">

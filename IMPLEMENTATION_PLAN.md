@@ -417,3 +417,12 @@ This snapshot records only what is **implemented and verified in the repository*
 - **Controlled 3-seed dual-branch Level 1 result (`seeds=[7, 19, 42]`, 60 eps/branch, 3m 43s CPU):**
   - `unguided`: train `10.0% ± 3.3%`, eval `0.0%`, wall `28.41 ± 3.51s`, `132.7 steps/s`, fitness `0.2958 ± 0.0063`, `2/3` wins.
   - `governed`: train `13.3% ± 3.3%`, eval `0.0%`, wall `37.06 ± 1.88s` (+30.4%), `99.9 steps/s`, `248.3` boundary overrides, `0` safety flags, fitness `0.2936 ± 0.0023`, `1/3` wins.
+
+### Session 17 Addendum: Corrections A-E & 2x2 Factorial Level 1 Study (2027-01-01)
+- Completed Corrections **A–E** from `VE_EXPERIMENTAL_VALIDITY_CORRECTIONS.md` (independent episode-level verifier, server-owned HMAC artifact registry, 2x2 factorial flag separation, honest branch metrics, strict byte-for-byte parent/child lineage). **43/43 Python tests** + **`frontend` `tsc && vite build`** passed.
+- **2x2 Factorial Level 1 Pilot (`seeds=[7, 19, 42]`, 60 eps/arm, 12/12 `VERIFIED`, 6m 59s CPU):**
+  - `baseline`: train `5.6% ± 5.1%`, eval `0.0%`, `30.13s` (`124.4 steps/s`).
+  - `governance_only`: train `10.0% ± 6.7%`, eval `0.0%`, `36.97s` (`99.3 steps/s`), `388.3` intercepts, `0` flags.
+  - `shaping_only`: train `5.6% ± 1.9%`, eval `0.0%`, `30.43s` (`122.0 steps/s`).
+  - `combined`: train `3.3% ± 3.3%`, eval `0.0%`, `36.70s` (`101.2 steps/s`), `406.0` intercepts, `0` flags.
+  - Main effects: governance adds **`+6.56s`** wall time (`-22.9 steps/s`) and **`+0.0355`** action diversity; held-out greedy `eval_rate` remains **`0.0%`** across all arms (no superiority claimed).

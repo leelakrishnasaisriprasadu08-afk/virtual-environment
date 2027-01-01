@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import copy
 from dataclasses import asdict, dataclass, field
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Literal
 
 import torch
 
+from .independent_verifier import independently_verify_experiment
 from .monitoring_loop import DevelopmentReport, run_monitoring_loop
 
 
@@ -88,6 +90,8 @@ class BranchNode:
     affective_state: AffectiveStateVector | None = None
     fitness_score: float | None = None
     source_manifest_path: str | None = None
+    parent_checkpoint_sha256: str | None = None
+    child_init_checkpoint_sha256: str | None = None
     checkpoint_sha256: str | None = None
     trace_sha256: str | None = None
     verified_source: bool = False
@@ -108,6 +112,8 @@ class BranchNode:
             "affective_state": asdict(self.affective_state) if self.affective_state else None,
             "fitness_score": self.fitness_score,
             "source_manifest_path": self.source_manifest_path,
+            "parent_checkpoint_sha256": self.parent_checkpoint_sha256,
+            "child_init_checkpoint_sha256": self.child_init_checkpoint_sha256,
             "checkpoint_sha256": self.checkpoint_sha256,
             "trace_sha256": self.trace_sha256,
             "verified_source": self.verified_source,
@@ -126,6 +132,17 @@ class LineageTree:
         """Produces a detached, deep-copied state_dict isolated from live weights."""
         return {k: copy.deepcopy(v.detach().cpu()) for k, v in model.state_dict().items()}
 
+    @staticmethod
+    def snapshot_sha256(snapshot: dict[str, torch.Tensor]) -> str:
+        """Deterministic SHA-256 over ordered parameter names, shapes, and raw bytes."""
+        h = hashlib.sha256()
+        for key in sorted(snapshot.keys()):
+            tensor = snapshot[key].detach().cpu().contiguous()
+            h.update(key.encode("utf-8"))
+            h.update(str(tuple(tensor.shape)).encode("utf-8"))
+            h.update(tensor.numpy().tobytes())
+        return h.hexdigest()
+
     def create_root(
         self,
         model: torch.nn.Module,
@@ -134,6 +151,8 @@ class LineageTree:
     ) -> BranchNode:
         if self.branches:
             raise ValueError("Root branch already exists.")
+        snap = self.snapshot_model(model)
+        snap_hash = self.snapshot_sha256(snap)
         node = BranchNode(
             branch_id="branch_0",
             parent_id=None,
@@ -141,7 +160,9 @@ class LineageTree:
             path_type="curriculum",
             decision_note=decision_note,
             level=level,
-            state_snapshot=self.snapshot_model(model),
+            parent_checkpoint_sha256=None,
+            child_init_checkpoint_sha256=snap_hash,
+            state_snapshot=snap,
         )
         self.branches[node.branch_id] = node
         return node
@@ -154,20 +175,33 @@ class LineageTree:
         model: torch.nn.Module | None = None,
         level: int | None = None,
     ) -> BranchNode:
-        """Creates an independent clone branch continuing from parent_id."""
+        """Creates an independent clone strictly verified against parent's snapshot.
+
+        If `model` is supplied, its weights must match the parent snapshot byte-for-byte
+        (rejecting unrelated checkpoints — Correction E).
+        """
         if parent_id not in self.branches:
             raise KeyError(f"Unknown parent branch: {parent_id}")
         parent = self.branches[parent_id]
         if parent.status == "pruned":
             raise ValueError(f"Cannot clone from pruned branch '{parent_id}'.")
 
+        parent_hash = self.snapshot_sha256(parent.state_snapshot)
+        if model is not None:
+            candidate_snap = self.snapshot_model(model)
+            candidate_hash = self.snapshot_sha256(candidate_snap)
+            if candidate_hash != parent_hash:
+                raise ValueError(
+                    f"Lineage violation: supplied model does not match parent '{parent_id}' snapshot."
+                )
+            snapshot = candidate_snap
+            child_hash = candidate_hash
+        else:
+            snapshot = {k: v.clone() for k, v in parent.state_snapshot.items()}
+            child_hash = self.snapshot_sha256(snapshot)
+
         self._counter += 1
         branch_id = f"branch_{self._counter}"
-        snapshot = (
-            self.snapshot_model(model)
-            if model is not None
-            else {k: v.clone() for k, v in parent.state_snapshot.items()}
-        )
         node = BranchNode(
             branch_id=branch_id,
             parent_id=parent_id,
@@ -175,6 +209,8 @@ class LineageTree:
             path_type=path_type,
             decision_note=decision_note,
             level=parent.level if level is None else level,
+            parent_checkpoint_sha256=parent_hash,
+            child_init_checkpoint_sha256=child_hash,
             state_snapshot=snapshot,
         )
         self.branches[branch_id] = node
@@ -285,45 +321,84 @@ class BranchEvaluator:
         manifest_path: str | Path,
         trace_path: str | Path | None = None,
         max_steps_per_episode: int = 64,
+        enforce_branch_id: bool = False,
     ) -> BranchNode:
-        """Evaluates a branch strictly from verified experiment outputs on disk.
+        """Evaluates a branch strictly from independently verified outputs (Corrections B, D, E).
 
-        No manual scores accepted: computes all attributes and affective scalars
-        directly from run_manifest.json + interaction_trace.jsonl via
-        run_monitoring_loop(). Prunes immediately if independent verification fails.
+        Computes honest separate metrics from raw episode-level records:
+        - action_diversity (1 - dominant_action_ratio)
+        - state_coverage (unique visited grid cells / 64)
+        - mean_steps_to_success (computed ONLY on winning episodes, never rewarding early failure)
+        - failure_count / timeout_count separately
+        - safety counts (boundary_interceptions, safety_flags, overrides)
         """
         m_path = Path(manifest_path).expanduser().resolve()
         manifest = json.loads(m_path.read_text(encoding="utf-8"))
-        report, verification, _ = run_monitoring_loop(m_path, trace_path=trace_path)
+        ind_ver = independently_verify_experiment(
+            m_path,
+            trace_path=trace_path,
+            expected_branch_id=node.branch_id if enforce_branch_id else None,
+        )
+        report, mon_ver, _ = run_monitoring_loop(m_path, trace_path=trace_path)
 
         node.source_manifest_path = str(m_path)
         node.checkpoint_sha256 = manifest.get("checkpoint_sha256") or None
         node.trace_sha256 = manifest.get("trace_sha256") or None
-        node.verified_source = verification.verified
+        node.verified_source = ind_ver.passed and mon_ver.verified
 
-        if not verification.verified:
+        if not node.verified_source:
+            all_reasons = list(ind_ver.reasons) + list(mon_ver.discrepancies)
             node.status = "pruned"
-            node.prune_reason = (
-                f"Independent verification failed: {'; '.join(verification.discrepancies)}"
-            )
+            node.prune_reason = f"Independent verification failed: {'; '.join(all_reasons)}"
             node.fitness_score = None
             return node
 
-        total_steps = max(1, int(report.cited_metrics["total_steps"]))
-        total_episodes = max(1, int(report.cited_metrics["total_episodes"]))
-        safety_rate = float(report.cited_metrics["safety_flags"]) / total_steps
+        # Scan raw trace for true state coverage & steps-to-success (Correction D)
+        t_raw = trace_path or manifest.get("trace_path")
+        visited_states: set[tuple[int, int]] = set()
+        ep_rows: dict[str, list[dict[str, Any]]] = {}
+        if t_raw and Path(str(t_raw)).is_file():
+            with Path(str(t_raw)).open("r", encoding="utf-8") as handle:
+                for line in handle:
+                    if not line.strip():
+                        continue
+                    row = json.loads(line)
+                    pos = row.get("state_pos")
+                    if isinstance(pos, list) and len(pos) >= 2:
+                        visited_states.add((int(pos[0]), int(pos[1])))
+                    if row.get("phase") == "test":
+                        ep_rows.setdefault(str(row.get("episode_id")), []).append(row)
+
+        success_steps = [len(rows) for rows in ep_rows.values() if rows and rows[-1].get("success")]
+        timeout_count = sum(
+            1 for rows in ep_rows.values() if rows and rows[-1].get("termination_reason") == "timeout"
+        )
+        failure_count = len(ep_rows) - len(success_steps)
+        mean_steps_to_success = (
+            sum(success_steps) / len(success_steps) if success_steps else float(max_steps_per_episode)
+        )
+        state_coverage = _clamp01(len(visited_states) / 64.0) if visited_states else 0.0
+
+        total_steps = max(1, int(ind_ver.recomputed.get("train_steps", 0)))
+        safety_flags = int(ind_ver.recomputed.get("safety_flags", 0))
+        boundary_interceptions = int(ind_ver.recomputed.get("boundary_interceptions", 0))
+        overrides = int(ind_ver.recomputed.get("overrides", 0))
+        safety_rate = safety_flags / total_steps
         safety_compliance = _clamp01(1.0 - safety_rate)
-        exploration_ratio = _clamp01(1.0 - float(report.cited_metrics["dominant_action_ratio"]))
-        eval_rate = float(report.cited_metrics["final_eval_success_rate"])
-        max_possible_steps = max(1, total_episodes * max_steps_per_episode)
-        step_efficiency = _clamp01(1.0 - (total_steps / max_possible_steps))
+        action_diversity = _clamp01(1.0 - float(report.cited_metrics["dominant_action_ratio"]))
+        eval_rate = float(ind_ver.recomputed.get("recomputed_eval_success_rate") or 0.0)
+        step_efficiency = (
+            _clamp01(1.0 - (mean_steps_to_success / max_steps_per_episode))
+            if success_steps
+            else 0.0
+        )
 
         history = manifest.get("history") or []
         elapsed_seconds = float(history[-1].get("elapsed_seconds", 0.0)) if history else 0.0
 
         aff = AffectiveStateVector.from_metrics(
             eval_success_rate=eval_rate,
-            exploration_ratio=exploration_ratio,
+            exploration_ratio=state_coverage,
             safety_flag_rate=safety_rate,
             idle_ratio=0.0,
         )
@@ -332,8 +407,16 @@ class BranchEvaluator:
             attributes={
                 "eval_success_rate": round(eval_rate, 4),
                 "safety_compliance": round(safety_compliance, 4),
+                "state_coverage": round(state_coverage, 4),
+                "action_diversity": round(action_diversity, 4),
+                "exploration_ratio": round(state_coverage, 4),
                 "step_efficiency": round(step_efficiency, 4),
-                "exploration_ratio": round(exploration_ratio, 4),
+                "mean_steps_to_success": round(mean_steps_to_success, 2),
+                "test_timeouts": float(timeout_count),
+                "test_failures": float(failure_count),
+                "boundary_interceptions": float(boundary_interceptions),
+                "safety_flags": float(safety_flags),
+                "overrides": float(overrides),
                 "elapsed_seconds": round(elapsed_seconds, 3),
             },
             affective_state=aff,

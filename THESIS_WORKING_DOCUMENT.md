@@ -405,6 +405,7 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
 - **Tests verified:** `test_governance.py` (16/16), `test_certification.py` (11/11), `test_action_router.py` (3/3). Note: held-out Level 1 eval remains `0.0%` at 120 episodes—this proves governance no longer cripples training, not that Level 1 is mastered.
 
 ### Session 16 (2027-01-01) - Unified Routing, Strengthened Manifests, Real-Evidence Monitor & 3-Seed Dual-Branch Study
+
 - **Unified Train/Eval Routing (`virtual_environment/trainer.py`):**
   - `WorldTrainer.evaluate()` now routes through an isolated `_make_eval_router()` matching training mode (`governed` -> fresh `GovernedActionRouter`, `unguided` -> fresh `UnguidedActionRouter`), preventing eval from polluting training counters while enforcing identical routing rules and seeds.
   - Added `eval_mode` and `eval_evidence` to `RunManifest`.
@@ -421,3 +422,19 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - `unguided`: train `10.0% ± 3.3%`, eval `0.0% ± 0.0%`, steps `3,732.7 ± 60.9`, wall time `28.41 ± 3.51 s`, throughput `132.7 ± 16.2 steps/s`, safety compliance `1.000 ± 0.000`, boundary interceptions `0`, safety flags `0`, exploration `0.813 ± 0.032`, fitness `0.2958 ± 0.0063`, wins `2/3` (seeds 19, 42).
   - `governed`: train `13.3% ± 3.3%`, eval `0.0% ± 0.0%`, steps `3,694.0 ± 15.6`, wall time `37.06 ± 1.88 s` (+30.4% overhead), throughput `99.9 ± 5.4 steps/s`, safety compliance `1.000 ± 0.000`, boundary interceptions `248.3 ± 26.7`, safety flags `0`, overrides `248.3 ± 26.7`, exploration `0.790 ± 0.018`, fitness `0.2936 ± 0.0023`, wins `1/3` (seed 7).
   - All `6/6` branches verified (`verified_source=True`, `action_mode == eval_mode`, 64-char checkpoint/trace SHA-256 hashes). Held-out greedy Level 1 eval remains `0.0%` on both modes at 60 episodes; no mastery is claimed.
+
+### Session 17 (2027-01-01) - Corrections A-E & Verified 2x2 Factorial Level 1 Study
+- **Implemented Corrections A-E from `VE_EXPERIMENTAL_VALIDITY_CORRECTIONS.md` (43/43 Python tests + frontend build green):**
+  - **A (2x2 Factorial Separation):** `virtual_environment/action_router.py` & `trainer.py` expose `enable_governance` and `enable_shaping` independently (`baseline`, `governance_only`, `shaping_only`, `combined`). Added `experiment_id`, `branch_id`, `episode_id`, `phase`, `init_seed`, `timestamp_utc`, `termination_reason`, `state_pos`, `source_commit`, and `config_digest`.
+  - **B (Independent Evidence Verifier):** Added `virtual_environment/independent_verifier.py` (separate code path from `monitoring_loop.py`) reconstructing episode counts, step order, phase partitioning, seed bounds, non-finite/malformed checks, hashes, and test success rates directly from raw JSONL records.
+  - **C (Trusted Artifact Registry & HMAC):** Added `virtual_environment/artifact_registry.py` and locked `POST /api/certify` in `server.py` to server-owned `artifact_id`s (blocking path traversal, symlink escapes, and tampered HMAC signatures). Updated `frontend/src/App.tsx` and `SchemaPanel.tsx` accordingly.
+  - **D (Defensible Branch Metrics):** `development_experiments.py` computes `state_coverage`, `action_diversity`, `mean_steps_to_success` (winning episodes only), `test_timeouts`, `test_failures`, and explicit safety counts separately.
+  - **E (Strict Lineage):** `LineageTree.clone_branch()` records `parent_checkpoint_sha256` / `child_init_checkpoint_sha256`, rejects unrelated models byte-for-byte, and `evaluate_branch_from_artifacts(..., enforce_branch_id=True)` rejects mismatched `branch_id` artifacts.
+  - **F (Honest Affective Scope):** Kept as non-anthropomorphic computational control scalars only.
+- **Controlled 2x2 Factorial Level 1 Study (`seeds=[7, 19, 42]`, 60 eps/arm, pure sparse world, 6m 59s CPU, 12/12 `VERIFIED`):**
+  - `baseline` (gov=Off, shp=Off): train `5.6% ± 5.1%`, eval `0.0%`, cov `1.00`, div `0.576 ± 0.017`, flags `0`, intercepts `0`, wall `30.13 ± 0.93s`, `124.4 steps/s`.
+  - `governance_only` (gov=On, shp=Off): train `10.0% ± 6.7%`, eval `0.0%`, cov `1.00`, div `0.605 ± 0.051`, flags `0`, intercepts `388.3 ± 130.1`, wall `36.97 ± 2.43s`, `99.3 steps/s`.
+  - `shaping_only` (gov=Off, shp=On): train `5.6% ± 1.9%`, eval `0.0%`, cov `1.00`, div `0.575 ± 0.010`, flags `0`, intercepts `0`, wall `30.43 ± 2.82s`, `122.0 steps/s`.
+  - `combined` (gov=On, shp=On): train `3.3% ± 3.3%`, eval `0.0%`, cov `1.00`, div `0.617 ± 0.028`, flags `0`, intercepts `406.0 ± 137.9`, wall `36.70 ± 3.61s`, `101.2 steps/s`.
+  - **Main Effects & Interaction:** Governance main effect on wall time **`+6.56s` (~+21.7%)** / throughput **`-22.9 steps/s` (~-18.6%)**, action diversity **`+0.0355`**, train rate **`+0.0111`**. Shaping main effect on train rate **`-0.0334`**, interaction **`-0.0667`**. Held-out greedy `eval_rate` is **`0.0%` on all 4 arms**.
+  - **Honest conclusion:** No learning or governance superiority is demonstrated at 60 episodes (`n=3` pilot); cumulative `state_coverage` saturated at `1.00` on the 8x8 grid (switch to per-episode coverage in future runs).

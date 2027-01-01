@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import asdict
+import os
 from pathlib import Path
 import struct
 import zlib
@@ -19,11 +20,18 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict
 
+from .artifact_registry import ArtifactRegistry, RegistrySecurityError
 from .certification import ManifestVerificationError
 from .governance import SandboxedEnclave, WorldAccessSchema, get_containment_capabilities
+from .independent_verifier import independently_verify_experiment
 from .specialization_worlds import list_tracks, stage_for_level
 from .trainer import make_world_for_level
 from .world import Action, _ACTIONS
+
+registry = ArtifactRegistry(
+    root_dir=os.environ.get("VE_ARTIFACT_REGISTRY_DIR", "artifacts_registry"),
+    signing_secret=os.environ.get("VE_REGISTRY_SECRET", "local-dev-only-secret-change-in-prod"),
+)
 
 
 app = FastAPI(title="Virtual AI Learning Environment API", version="1.0.0")
@@ -147,9 +155,9 @@ class StepRequest(BaseModel):
 
 
 class CertifyRequest(BaseModel):
-    """Requires a reproducible evaluation manifest path; raw scores are rejected."""
+    """Requires a server-owned artifact_id; arbitrary client paths and raw scores are rejected."""
     model_config = ConfigDict(extra="forbid")
-    manifest_path: str
+    artifact_id: str
     expected_level: int = 10
 
 
@@ -194,13 +202,22 @@ def step_world(req: StepRequest) -> dict[str, Any]:
 @app.post("/api/certify")
 def certify_level(req: CertifyRequest) -> dict[str, Any]:
     try:
+        manifest_path = registry.resolve_and_verify(req.artifact_id)
+        ind_report = independently_verify_experiment(manifest_path)
+        if not ind_report.passed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Independent verification failed ({ind_report.status}): {'; '.join(ind_report.reasons)}",
+            )
         passed = session.enclave.certify_from_manifest(
-            manifest_path=req.manifest_path,
+            manifest_path=manifest_path,
             expected_level=req.expected_level,
             threshold=0.80,
             min_eval_episodes=20,
         )
-    except (ManifestVerificationError, PermissionError, ValueError) as err:
+    except HTTPException:
+        raise
+    except (RegistrySecurityError, ManifestVerificationError, PermissionError, ValueError) as err:
         raise HTTPException(status_code=403, detail=str(err)) from err
 
     return {

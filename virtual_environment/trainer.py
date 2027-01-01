@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
 import platform
+import subprocess
 import time
 from typing import Any
+import uuid
 
 import torch
 
 from .action_router import (
     ActionRouter,
-    GovernedActionRouter,
     TraceLogger,
-    UnguidedActionRouter,
+    factorial_arm_name,
+    make_factorial_router,
 )
 from .baselines import ScriptedVisualPolicy
 from .certification import compute_file_sha256
@@ -92,6 +96,28 @@ class RunManifest:
     trace_sha256: str | None = None
     monitoring_evidence: dict[str, Any] | None = None
     eval_evidence: dict[str, Any] | None = None
+    # Provenance & 2x2 factorial fields (Corrections A, B, C)
+    experiment_id: str = ""
+    branch_id: str = "branch_0"
+    factorial_arm: str = "baseline"
+    enable_governance: bool = False
+    enable_shaping: bool = False
+    source_commit: str = "unknown"
+    config_digest: str = ""
+    created_at_utc: str = ""
+
+
+def _git_commit_sha() -> str:
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        ).strip()
+        return out or "unknown"
+    except Exception:
+        return "unknown"
 
 
 class WorldTrainer:
@@ -109,22 +135,39 @@ class WorldTrainer:
         goal_conditioned: bool = False,
         initialization_seed: int = 0,
         governed: bool = False,
+        enable_governance: bool | None = None,
+        enable_shaping: bool | None = None,
+        experiment_id: str | None = None,
+        branch_id: str = "branch_0",
         router: ActionRouter | None = None,
         record_trace: bool = True,
     ) -> None:
         self.level = level
         self.world = world or make_world_for_level(level)
-        self.governed = governed
         self.record_trace = record_trace
+        self.experiment_id = experiment_id or f"exp_{uuid.uuid4().hex[:12]}"
+        self.branch_id = branch_id
+        self.initialization_seed = initialization_seed
+
         if router is not None:
             self.router: ActionRouter = router
-            self.governed = router.mode == "governed"
-        elif governed:
-            self.router = GovernedActionRouter(self.world)
+            self.enable_governance = router.enable_governance
+            self.enable_shaping = router.enable_shaping
         else:
-            self.router = UnguidedActionRouter(self.world)
+            gov_flag = governed if enable_governance is None else enable_governance
+            shp_flag = governed if enable_shaping is None else enable_shaping
+            self.enable_governance = gov_flag
+            self.enable_shaping = shp_flag
+            self.router = make_factorial_router(
+                world=self.world,
+                enable_governance=gov_flag,
+                enable_shaping=shp_flag,
+                experiment_id=self.experiment_id,
+                branch_id=self.branch_id,
+                init_seed=initialization_seed,
+            )
+        self.governed = self.enable_governance
         self.goal_conditioned = goal_conditioned
-        self.initialization_seed = initialization_seed
         if goal_conditioned and level == 3:
             raise ValueError(
                 "Goal schema v1 supports Levels 1-2 only; define an observable "
@@ -214,7 +257,13 @@ class WorldTrainer:
 
                 while not done:
                     action = self.learner.act(obs, record=True, deterministic=False)
-                    obs, record = self.router.step(action, episode=ep, seed=seed)
+                    obs, record = self.router.step(
+                        action,
+                        episode=ep,
+                        seed=seed,
+                        phase="train",
+                        episode_id=f"train_ep{ep}_s{seed}",
+                    )
                     if logger is not None:
                         logger.log(record)
                     self.learner.record_feedback(record.total_reward, record.done)
@@ -290,10 +339,19 @@ class WorldTrainer:
         )
 
         self.learner.load_checkpoint(best_checkpoint_path)
-        final_eval_rate, _ = self.evaluate(
-            num_episodes=eval_episodes,
-            seed_start=test_seed_start,
-        )
+        test_logger = None
+        if trace_file is not None:
+            test_logger = trace_file.open("a", encoding="utf-8")
+        try:
+            final_eval_rate, _ = self.evaluate(
+                num_episodes=eval_episodes,
+                seed_start=test_seed_start,
+                phase="test",
+                trace_handle=test_logger,
+            )
+        finally:
+            if test_logger is not None:
+                test_logger.close()
         eval_evidence = self.last_eval_evidence
 
         checkpoint_sha256 = compute_file_sha256(best_checkpoint_path)
@@ -315,6 +373,23 @@ class WorldTrainer:
             "minibatch_size": self.learner.minibatch_size,
             "target_kl": self.learner.target_kl,
         }
+        arm_name = factorial_arm_name(self.enable_governance, self.enable_shaping)
+        cfg_canonical = json.dumps(
+            {
+                "level": self.level,
+                "initialization_seed": self.initialization_seed,
+                "episodes": episodes,
+                "enable_governance": self.enable_governance,
+                "enable_shaping": self.enable_shaping,
+                "model_config": model_config,
+                "train_seeds_range": [train_seed_start + 1, train_seed_start + episodes],
+                "validation_seeds_range": [eval_seed_start, eval_seed_start + eval_episodes - 1],
+                "eval_seeds_range": [test_seed_start, test_seed_start + eval_episodes - 1],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        config_digest = hashlib.sha256(cfg_canonical).hexdigest()
 
         manifest = RunManifest(
             learner_name=self.learner.name,
@@ -349,6 +424,14 @@ class WorldTrainer:
             trace_sha256=trace_sha256,
             monitoring_evidence=evidence,
             eval_evidence=eval_evidence,
+            experiment_id=self.experiment_id,
+            branch_id=self.branch_id,
+            factorial_arm=arm_name,
+            enable_governance=self.enable_governance,
+            enable_shaping=self.enable_shaping,
+            source_commit=_git_commit_sha(),
+            config_digest=config_digest,
+            created_at_utc=datetime.now(timezone.utc).isoformat(),
         )
 
         manifest_path = self.checkpoint_dir / "run_manifest.json"
@@ -366,13 +449,24 @@ class WorldTrainer:
         return manifest
 
     def _make_eval_router(self) -> ActionRouter:
-        """Creates a fresh router matching the training router mode so eval
-        enforces identical routing rules without polluting training telemetry."""
-        if self.router.mode == "governed":
-            return GovernedActionRouter(self.world)
-        return UnguidedActionRouter(self.world)
+        """Creates a fresh router matching training governance/shaping flags so
+        eval enforces identical conditions without polluting training telemetry."""
+        return make_factorial_router(
+            world=self.world,
+            enable_governance=self.enable_governance,
+            enable_shaping=self.enable_shaping,
+            experiment_id=self.experiment_id,
+            branch_id=self.branch_id,
+            init_seed=self.initialization_seed,
+        )
 
-    def evaluate(self, num_episodes: int = 10, seed_start: int = 1000) -> tuple[float, float]:
+    def evaluate(
+        self,
+        num_episodes: int = 10,
+        seed_start: int = 1000,
+        phase: str = "validation",
+        trace_handle: Any | None = None,
+    ) -> tuple[float, float]:
         """Runs deterministic evaluation routed identically to training mode."""
         eval_router = self._make_eval_router()
         successes = 0
@@ -385,7 +479,15 @@ class WorldTrainer:
             success = False
             while not done:
                 action = self.learner.act(obs, record=False, deterministic=True)
-                obs, record = eval_router.step(action, episode=i + 1, seed=seed)
+                obs, record = eval_router.step(
+                    action,
+                    episode=i + 1,
+                    seed=seed,
+                    phase=phase,
+                    episode_id=f"{phase}_ep{i + 1}_s{seed}",
+                )
+                if trace_handle is not None:
+                    trace_handle.write(json.dumps(asdict(record), ensure_ascii=True) + "\n")
                 done = record.done
                 success = record.success
                 steps += 1

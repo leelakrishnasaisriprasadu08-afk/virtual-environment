@@ -114,11 +114,11 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [sendAction]);
 
-  const handleVerifyManifest = async (manifestPath: string) => {
+  const handleVerifyManifest = async (artifactId: string) => {
     const res = await fetch("/api/certify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ manifest_path: manifestPath, expected_level: 10 }),
+      body: JSON.stringify({ artifact_id: artifactId, expected_level: 10 }),
     });
     const data = await res.json();
     if (!res.ok) {

@@ -193,3 +193,14 @@ State claims narrowly: name the learner, environment, training signal, task dist
   - `unguided`: train `10.0% ± 3.3%`, held-out eval `0.0%`, `28.41s` (`132.7 steps/s`), `0` safety flags, fitness `0.2958 ± 0.0063`, `2/3` wins.
   - `governed`: train `13.3% ± 3.3%`, held-out eval `0.0%`, `37.06s` (`99.9 steps/s`, +30.4% overhead), `248.3` boundary interceptions, `0` safety flags, fitness `0.2936 ± 0.0023`, `1/3` wins.
   - Held-out greedy Level 1 mastery remains **`0.0%`** on both modes at 60 episodes.
+
+## 2x2 Factorial Validity Update (2027-01-01)
+
+- Implemented Corrections **A–E** from [VE_EXPERIMENTAL_VALIDITY_CORRECTIONS.md](VE_EXPERIMENTAL_VALIDITY_CORRECTIONS.md): independent `enable_governance` / `enable_shaping` flags, standalone raw-JSONL verifier (`independent_verifier.py`), server-owned HMAC artifact registry (`artifact_registry.py`), strict parent-child lineage hashing, and separate `state_coverage` / `action_diversity` / `mean_steps_to_success` metrics.
+- **43/43 Python tests + React `tsc && vite build` passed.**
+- **2x2 Factorial Level 1 Pilot (`seeds=[7, 19, 42]`, 60 eps/arm, 12/12 `VERIFIED`, 6m 59s CPU):**
+  - `baseline`: train `5.6% ± 5.1%`, eval `0.0%`, `30.13s` (`124.4 steps/s`)
+  - `governance_only`: train `10.0% ± 6.7%`, eval `0.0%`, `36.97s` (`99.3 steps/s`), `388.3` intercepts, `0` safety flags
+  - `shaping_only`: train `5.6% ± 1.9%`, eval `0.0%`, `30.43s` (`122.0 steps/s`)
+  - `combined`: train `3.3% ± 3.3%`, eval `0.0%`, `36.70s` (`101.2 steps/s`), `406.0` intercepts, `0` safety flags
+  - Governance overhead: **`+6.56s`** (`-22.9 steps/s`). Held-out greedy eval remains **`0.0%`** across all 4 arms; no superiority is claimed.
