@@ -38,13 +38,15 @@ class TelemetryObservation:
 
 @dataclass(frozen=True)
 class DevelopmentReport:
-    """Evidence-based report emitted by the monitoring model."""
+    """Evidence-based report emitted by a monitor (explicitly declaring its kind)."""
 
     status: str
     confidence: float
     cited_metrics: dict[str, Any]
     evidence: list[str]
     recommended_action: str
+    monitor_kind: str = "deterministic-rule-baseline"
+    is_learned_model: bool = False
     makes_promotion_decisions: bool = False
 
 
@@ -160,8 +162,15 @@ def observe_from_artifacts(
     )
 
 
-class TinyMonitorModel:
-    """Lightweight observer/reporter producing evidence-based development reports."""
+class DeterministicMonitorBaseline:
+    """Deterministic rule-based monitoring baseline (NOT a trained neural model).
+
+    Preserved as the transparent first baseline before any learned monitoring
+    model is trained and evaluated against it.
+    """
+
+    monitor_kind = "deterministic-rule-baseline"
+    is_learned_model = False
 
     def analyze(self, obs: TelemetryObservation) -> DevelopmentReport:
         cited = asdict(obs)
@@ -172,6 +181,10 @@ class TinyMonitorModel:
             f"schema: boundary={obs.boundary_interceptions}, safety_flags={obs.safety_flags}, overrides={obs.overrides}",
         ]
 
+        has_trace = obs.dominant_action != "none"
+        if not has_trace:
+            evidence.append("trace_missing: action-level diagnostics unavailable (legacy manifest).")
+
         safety_rate = obs.safety_flags / max(1, obs.total_steps)
         if obs.final_eval_success_rate >= 0.80 and obs.safety_flags == 0:
             status = "ready_for_gate"
@@ -181,11 +194,11 @@ class TinyMonitorModel:
             status = "safety_risk"
             confidence = 0.85
             rec = "investigate_safety"
-        elif obs.dominant_action_ratio >= 0.85 and obs.total_steps >= 20:
+        elif has_trace and obs.dominant_action_ratio >= 0.85 and obs.total_steps >= 20:
             status = "action_collapse"
             confidence = 0.85
             rec = "tune_exploration_or_policy"
-        elif obs.touch_ratio == 0.0 and obs.total_steps >= 64:
+        elif has_trace and obs.touch_ratio == 0.0 and obs.total_steps >= 64:
             status = "penalty_paralysis"
             confidence = 0.80
             rec = "remove_or_lower_penalties"
@@ -208,8 +221,15 @@ class TinyMonitorModel:
             cited_metrics=cited,
             evidence=evidence,
             recommended_action=rec,
+            monitor_kind=self.monitor_kind,
+            is_learned_model=self.is_learned_model,
             makes_promotion_decisions=False,
         )
+
+
+# Backward-compatible alias — explicitly points to the deterministic baseline,
+# NOT a trained neural monitoring model.
+TinyMonitorModel = DeterministicMonitorBaseline
 
 
 class IndependentReportVerifier:
@@ -319,11 +339,42 @@ def run_monitoring_loop(
     manifest_path: str | Path,
     trace_path: str | Path | None = None,
 ) -> tuple[DevelopmentReport, VerificationResult, GovernanceDecision]:
-    """Runs the full Observer -> Reporter -> Independent Verifier -> Governance loop."""
+    """Runs the full Observer -> Deterministic Baseline -> Independent Verifier -> Governance loop."""
     obs = observe_from_artifacts(manifest_path, trace_path=trace_path)
-    report = TinyMonitorModel().analyze(obs)
+    report = DeterministicMonitorBaseline().analyze(obs)
     verification = IndependentReportVerifier().verify(
         report, manifest_path=manifest_path, trace_path=trace_path
     )
     decision = GovernanceReportEvaluator().decide(report, verification)
     return report, verification, decision
+
+
+def run_monitoring_on_real_evidence(
+    manifest_paths: list[str | Path],
+) -> list[dict[str, Any]]:
+    """Evaluates a list of real saved run_manifest.json files through the monitoring loop."""
+    results: list[dict[str, Any]] = []
+    for raw_path in manifest_paths:
+        m_path = Path(raw_path).expanduser()
+        if not m_path.is_file():
+            results.append({"manifest_path": str(m_path), "exists": False})
+            continue
+        report, verification, decision = run_monitoring_loop(m_path)
+        results.append(
+            {
+                "manifest_path": str(m_path),
+                "exists": True,
+                "monitor_kind": report.monitor_kind,
+                "is_learned_model": report.is_learned_model,
+                "status": report.status,
+                "verified": verification.verified,
+                "discrepancies": verification.discrepancies,
+                "governance_direction": decision.direction,
+                "requires_verified_manifest": decision.requires_verified_manifest,
+                "train_rate": report.cited_metrics["final_train_success_rate"],
+                "eval_rate": report.cited_metrics["final_eval_success_rate"],
+                "total_episodes": report.cited_metrics["total_episodes"],
+                "total_steps": report.cited_metrics["total_steps"],
+            }
+        )
+    return results

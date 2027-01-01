@@ -185,6 +185,22 @@ def verify_evaluation_manifest(
                     "Checkpoint SHA-256 mismatch: artifact does not match evaluation manifest."
                 )
 
+    trace_raw = data.get("trace_path")
+    expected_trace_sha = data.get("trace_sha256")
+    if trace_raw is not None and expected_trace_sha is not None:
+        trace_path = Path(str(trace_raw)).expanduser()
+        if not trace_path.is_absolute():
+            trace_path = (path.parent / trace_path).resolve()
+        else:
+            trace_path = trace_path.resolve()
+        if not trace_path.is_file():
+            raise ManifestVerificationError(f"Referenced trace file not found: {trace_path}")
+        actual_trace_sha = compute_file_sha256(trace_path)
+        if not isinstance(expected_trace_sha, str) or expected_trace_sha.lower() != actual_trace_sha.lower():
+            raise ManifestVerificationError(
+                "Trace SHA-256 mismatch: interaction_trace.jsonl does not match evaluation manifest."
+            )
+
     for schema_key in (
         "observation_schema_version",
         "action_schema_version",

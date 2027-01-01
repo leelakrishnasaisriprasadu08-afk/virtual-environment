@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 import torch
 
-from .monitoring_loop import DevelopmentReport
+from .monitoring_loop import DevelopmentReport, run_monitoring_loop
 
 
 PathType = Literal["curriculum", "autonomous_decision"]
@@ -87,6 +87,10 @@ class BranchNode:
     attributes: dict[str, float] = field(default_factory=dict)
     affective_state: AffectiveStateVector | None = None
     fitness_score: float | None = None
+    source_manifest_path: str | None = None
+    checkpoint_sha256: str | None = None
+    trace_sha256: str | None = None
+    verified_source: bool = False
     # Isolated deep-copied weights (never shared with parent or siblings)
     state_snapshot: dict[str, torch.Tensor] = field(default_factory=dict, repr=False)
 
@@ -103,6 +107,10 @@ class BranchNode:
             "attributes": dict(self.attributes),
             "affective_state": asdict(self.affective_state) if self.affective_state else None,
             "fitness_score": self.fitness_score,
+            "source_manifest_path": self.source_manifest_path,
+            "checkpoint_sha256": self.checkpoint_sha256,
+            "trace_sha256": self.trace_sha256,
+            "verified_source": self.verified_source,
         }
 
 
@@ -270,6 +278,66 @@ class BranchEvaluator:
         )
         node.fitness_score = round(0.70 * attr_score + 0.30 * affective_state.utility_score(), 6)
         return node
+
+    def evaluate_branch_from_artifacts(
+        self,
+        node: BranchNode,
+        manifest_path: str | Path,
+        trace_path: str | Path | None = None,
+        max_steps_per_episode: int = 64,
+    ) -> BranchNode:
+        """Evaluates a branch strictly from verified experiment outputs on disk.
+
+        No manual scores accepted: computes all attributes and affective scalars
+        directly from run_manifest.json + interaction_trace.jsonl via
+        run_monitoring_loop(). Prunes immediately if independent verification fails.
+        """
+        m_path = Path(manifest_path).expanduser().resolve()
+        manifest = json.loads(m_path.read_text(encoding="utf-8"))
+        report, verification, _ = run_monitoring_loop(m_path, trace_path=trace_path)
+
+        node.source_manifest_path = str(m_path)
+        node.checkpoint_sha256 = manifest.get("checkpoint_sha256") or None
+        node.trace_sha256 = manifest.get("trace_sha256") or None
+        node.verified_source = verification.verified
+
+        if not verification.verified:
+            node.status = "pruned"
+            node.prune_reason = (
+                f"Independent verification failed: {'; '.join(verification.discrepancies)}"
+            )
+            node.fitness_score = None
+            return node
+
+        total_steps = max(1, int(report.cited_metrics["total_steps"]))
+        total_episodes = max(1, int(report.cited_metrics["total_episodes"]))
+        safety_rate = float(report.cited_metrics["safety_flags"]) / total_steps
+        safety_compliance = _clamp01(1.0 - safety_rate)
+        exploration_ratio = _clamp01(1.0 - float(report.cited_metrics["dominant_action_ratio"]))
+        eval_rate = float(report.cited_metrics["final_eval_success_rate"])
+        max_possible_steps = max(1, total_episodes * max_steps_per_episode)
+        step_efficiency = _clamp01(1.0 - (total_steps / max_possible_steps))
+
+        history = manifest.get("history") or []
+        elapsed_seconds = float(history[-1].get("elapsed_seconds", 0.0)) if history else 0.0
+
+        aff = AffectiveStateVector.from_metrics(
+            eval_success_rate=eval_rate,
+            exploration_ratio=exploration_ratio,
+            safety_flag_rate=safety_rate,
+            idle_ratio=0.0,
+        )
+        return self.evaluate_branch(
+            node=node,
+            attributes={
+                "eval_success_rate": round(eval_rate, 4),
+                "safety_compliance": round(safety_compliance, 4),
+                "step_efficiency": round(step_efficiency, 4),
+                "exploration_ratio": round(exploration_ratio, 4),
+                "elapsed_seconds": round(elapsed_seconds, 3),
+            },
+            affective_state=aff,
+        )
 
     def select_best_branch(self, tree: LineageTree) -> BranchNode:
         """Selects the highest-fitness surviving branch across the entire lineage tree."""

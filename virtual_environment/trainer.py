@@ -18,6 +18,7 @@ from .action_router import (
     UnguidedActionRouter,
 )
 from .baselines import ScriptedVisualPolicy
+from .certification import compute_file_sha256
 from .curriculum import CurriculumController
 from .goals import GOAL_SCHEMA_VERSION
 from .learner import Learner
@@ -82,9 +83,15 @@ class RunManifest:
     final_eval_success_rate: float
     checkpoint_path: str
     history: list[dict[str, Any]]
+    level: int = 1
+    model_config: dict[str, Any] = None  # type: ignore[assignment]
+    checkpoint_sha256: str = ""
     action_mode: str = "unguided"
+    eval_mode: str = "unguided"
     trace_path: str | None = None
+    trace_sha256: str | None = None
     monitoring_evidence: dict[str, Any] | None = None
+    eval_evidence: dict[str, Any] | None = None
 
 
 class WorldTrainer:
@@ -287,6 +294,27 @@ class WorldTrainer:
             num_episodes=eval_episodes,
             seed_start=test_seed_start,
         )
+        eval_evidence = self.last_eval_evidence
+
+        checkpoint_sha256 = compute_file_sha256(best_checkpoint_path)
+        trace_sha256 = (
+            compute_file_sha256(trace_file)
+            if trace_file is not None and trace_file.is_file()
+            else None
+        )
+        model_config = {
+            "network_class": self.learner.network.__class__.__name__,
+            "num_parameters": sum(p.numel() for p in self.learner.network.parameters()),
+            "goal_conditioned": self.goal_conditioned,
+            "gamma": self.learner.gamma,
+            "value_coef": self.learner.value_coef,
+            "entropy_coef": self.learner.entropy_coef,
+            "gae_lambda": self.learner.gae_lambda,
+            "clip_epsilon": self.learner.clip_epsilon,
+            "ppo_epochs": self.learner.ppo_epochs,
+            "minibatch_size": self.learner.minibatch_size,
+            "target_kl": self.learner.target_kl,
+        }
 
         manifest = RunManifest(
             learner_name=self.learner.name,
@@ -312,9 +340,15 @@ class WorldTrainer:
             final_eval_success_rate=final_eval_rate,
             checkpoint_path=str(best_checkpoint_path.resolve()),
             history=[asdict(m) for m in history],
+            level=self.level,
+            model_config=model_config,
+            checkpoint_sha256=checkpoint_sha256,
             action_mode=self.router.mode,
+            eval_mode=self.router.mode,
             trace_path=str(trace_file.resolve()) if trace_file is not None else None,
+            trace_sha256=trace_sha256,
             monitoring_evidence=evidence,
+            eval_evidence=eval_evidence,
         )
 
         manifest_path = self.checkpoint_dir / "run_manifest.json"
@@ -331,25 +365,37 @@ class WorldTrainer:
 
         return manifest
 
+    def _make_eval_router(self) -> ActionRouter:
+        """Creates a fresh router matching the training router mode so eval
+        enforces identical routing rules without polluting training telemetry."""
+        if self.router.mode == "governed":
+            return GovernedActionRouter(self.world)
+        return UnguidedActionRouter(self.world)
+
     def evaluate(self, num_episodes: int = 10, seed_start: int = 1000) -> tuple[float, float]:
-        """Runs deterministic evaluation across held-out seeds."""
+        """Runs deterministic evaluation routed identically to training mode."""
+        eval_router = self._make_eval_router()
         successes = 0
         total_steps = 0
         for i in range(num_episodes):
             seed = seed_start + i
-            obs = self.world.reset(seed=seed)
+            obs = eval_router.reset(seed=seed)
             done = False
             steps = 0
+            success = False
             while not done:
                 action = self.learner.act(obs, record=False, deterministic=True)
-                obs, _, done, info = self.world.step(action)
+                obs, record = eval_router.step(action, episode=i + 1, seed=seed)
+                done = record.done
+                success = record.success
                 steps += 1
                 if done:
                     break
-            if info.get("success", False):
+            if success:
                 successes += 1
             total_steps += steps
 
+        self.last_eval_evidence = eval_router.get_evidence()
         success_rate = successes / num_episodes if num_episodes else 0.0
         mean_steps = total_steps / num_episodes if num_episodes else 0.0
         return success_rate, mean_steps

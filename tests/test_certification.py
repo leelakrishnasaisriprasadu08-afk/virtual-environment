@@ -159,6 +159,25 @@ class CertificationBypassTests(unittest.TestCase):
         self.assertFalse(caps["filesystem_isolation"])
         self.assertFalse(caps["process_isolation"])
 
+    def test_tampered_trace_file_fails_sha256_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trace = root / "interaction_trace.jsonl"
+            trace.write_text('{"step": 1}\n', encoding="utf-8")
+            manifest, _ = _write_valid_manifest(
+                root,
+                trace_path=str(trace),
+                trace_sha256=compute_file_sha256(trace),
+            )
+            # Valid before tampering
+            verified = verify_evaluation_manifest(manifest, expected_level=10)
+            self.assertTrue(verified.is_authentic())
+
+            # Tamper with trace -> rejected
+            trace.write_text('{"step": 999, "forged": true}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ManifestVerificationError, "Trace SHA-256 mismatch"):
+                verify_evaluation_manifest(manifest, expected_level=10)
+
 
 if __name__ == "__main__":
     unittest.main()

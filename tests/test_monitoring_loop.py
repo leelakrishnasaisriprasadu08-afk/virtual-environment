@@ -40,6 +40,8 @@ class MonitoringLoopTests(unittest.TestCase):
             )
 
             self.assertTrue(verification.verified, verification.discrepancies)
+            self.assertEqual(report.monitor_kind, "deterministic-rule-baseline")
+            self.assertFalse(report.is_learned_model)
             self.assertFalse(report.makes_promotion_decisions)
             self.assertTrue(decision.requires_verified_manifest)
             self.assertFalse(decision.approved_for_manifest_check)

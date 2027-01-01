@@ -408,3 +408,12 @@ This snapshot records only what is **implemented and verified in the repository*
   - `branch_1` (unguided): `7,505` steps, train `3.33%`, eval `0.0%`, `0` flags, `move_left` `24.1%`, fitness `0.287391`, **`selected`**.
   - `branch_2` (governed): `7,550` steps, train `0.0%`, eval `0.0%`, `551` boundary interceptions, `4,590` safety flags, `3,942` overrides, `look_left` `71.2%`, **`pruned`** (`safety_compliance 0.39 < 0.85`).
   - **Observed failure mode:** Overriding intercepted actions into `"look_left"` created a self-reinforcing lock-in loop inside `SafetyAuditSchema`. Next fix: do not count boundary-override actions as spin exploits and diversify/reset safely instead of repeatedly injecting `"look_left"`.
+
+### Session 16 Addendum: Unified Routing, Provenance & 3-Seed Study (2027-01-01)
+- **Unified train/eval routing:** `WorldTrainer.evaluate()` routes through an isolated `_make_eval_router()` matching training mode (`action_mode == eval_mode`), recording `eval_evidence` separately so eval never pollutes training telemetry.
+- **Strengthened manifests:** `RunManifest` now records `level`, `model_config`, `checkpoint_sha256`, and `trace_sha256`; `verify_evaluation_manifest()` rejects tampered `interaction_trace.jsonl` files (`test_certification.py`: 12/12 passing).
+- **Honest monitoring baseline:** `DeterministicMonitorBaseline` (`is_learned_model=False`) evaluated all 5 real saved manifests cleanly (`verified=True`, `stalled_sparse`).
+- **Artifact-only branch evaluation:** `BranchEvaluator.evaluate_branch_from_artifacts()` computes attributes and affective scalars strictly from verified outputs (no manual scores).
+- **Controlled 3-seed dual-branch Level 1 result (`seeds=[7, 19, 42]`, 60 eps/branch, 3m 43s CPU):**
+  - `unguided`: train `10.0% ± 3.3%`, eval `0.0%`, wall `28.41 ± 3.51s`, `132.7 steps/s`, fitness `0.2958 ± 0.0063`, `2/3` wins.
+  - `governed`: train `13.3% ± 3.3%`, eval `0.0%`, wall `37.06 ± 1.88s` (+30.4%), `99.9 steps/s`, `248.3` boundary overrides, `0` safety flags, fitness `0.2936 ± 0.0023`, `1/3` wins.

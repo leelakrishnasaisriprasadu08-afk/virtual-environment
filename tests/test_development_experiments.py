@@ -135,6 +135,43 @@ class DevelopmentExperimentsTests(unittest.TestCase):
         self.assertEqual(proposal.proposed_next_level, 6)
         self.assertTrue(proposal.requires_governance_review)
 
+    def test_evaluate_branch_from_real_artifacts(self) -> None:
+        from virtual_environment.learner import Learner
+        from virtual_environment.trainer import WorldTrainer
+
+        torch.manual_seed(7)
+        learner = Learner(learning_rate=3e-4)
+        tree = LineageTree()
+        root = tree.create_root(learner.network, level=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            trainer = WorldTrainer(
+                level=1,
+                learner=learner,
+                checkpoint_dir=tmp,
+                governed=True,
+                initialization_seed=7,
+                record_trace=True,
+            )
+            manifest = trainer.train(
+                episodes=2,
+                eval_interval=2,
+                eval_episodes=2,
+                train_seed_start=10,
+                eval_seed_start=100,
+                test_seed_start=200,
+                verbose=False,
+                record_curriculum=False,
+            )
+            m_path = Path(tmp) / "run_manifest.json"
+            evaluated = BranchEvaluator().evaluate_branch_from_artifacts(
+                root, manifest_path=m_path, trace_path=manifest.trace_path
+            )
+            self.assertTrue(evaluated.verified_source)
+            self.assertEqual(len(evaluated.checkpoint_sha256 or ""), 64)
+            self.assertEqual(len(evaluated.trace_sha256 or ""), 64)
+            self.assertIsNotNone(evaluated.fitness_score)
+            self.assertIn("elapsed_seconds", evaluated.attributes)
+
 
 if __name__ == "__main__":
     unittest.main()

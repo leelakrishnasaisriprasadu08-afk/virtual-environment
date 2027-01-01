@@ -70,9 +70,23 @@ class ActionRouterIntegrationTests(unittest.TestCase):
                     record_curriculum=False,
                 )
                 self.assertEqual(manifest.action_mode, expected_mode)
+                self.assertEqual(manifest.eval_mode, expected_mode)
+                self.assertEqual(manifest.level, 1)
+                self.assertIsInstance(manifest.model_config, dict)
+                self.assertIn("network_class", manifest.model_config)
+                self.assertIn("num_parameters", manifest.model_config)
+                self.assertEqual(len(manifest.checkpoint_sha256), 64)
+                self.assertIsNotNone(manifest.trace_sha256)
+                self.assertEqual(len(manifest.trace_sha256), 64)  # type: ignore[arg-type]
                 self.assertIsNotNone(manifest.monitoring_evidence)
+                self.assertIsNotNone(manifest.eval_evidence)
                 assert manifest.monitoring_evidence is not None
+                assert manifest.eval_evidence is not None
                 self.assertFalse(manifest.monitoring_evidence["makes_developmental_decisions"])
+                self.assertFalse(manifest.eval_evidence["makes_developmental_decisions"])
+                self.assertEqual(manifest.eval_evidence["mode"], expected_mode)
+                # Eval must use an isolated router and never pollute training step count
+                self.assertEqual(manifest.monitoring_evidence["total_steps"], manifest.total_steps)
                 self.assertIsNotNone(manifest.trace_path)
 
                 trace_path = Path(manifest.trace_path)  # type: ignore[arg-type]

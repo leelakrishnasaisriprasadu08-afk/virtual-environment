@@ -330,6 +330,7 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - Immediate research priority: Diagnose why the learner fails to achieve mastery (sparse reward + penalty paralysis) in Level 2 before scaling up or introducing additional environmental complexity.
 
 ### Session 12 (2026-12-29) - Hybrid Architecture Lock-In & Shared-Weight NPC Engine
+
 - **Key Architectural Decisions:**
   - **Hybrid Path C:** Keep from-scratch RL for Levels 1–10 (sensorimotor, symbols, basic rules), and use **grounded online knowledge distillation** (talking teacher NPCs + world-verified facts + dense next-token training) for language and dialogue in later levels rather than pure sparse-reward RL.
   - **Honest Framing of External Claims:** Virtual simulation replaces expensive *physical* data collection (robotics/control), not web-scale text pretraining. Teacher-bot distillation transfers knowledge from pretrained teacher models (check model licenses), and heavy token generation requires cloud GPUs (CPU Ollama is suitable for local testing/demos only).
@@ -337,6 +338,7 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - **Level 1 RL Verification Highlights:** Upgraded facing indicator from `1x1` to `4x4`, discovered and fixed the `98.5%` grey-floor un-centered pixel issue via per-image mean-centering + `GroupNorm` (`train_acc: 20.5% -> 100.0%`, supervised held-out `0% -> 28%`), upgraded `Learner` to PPO + GAE + mini-batches + target-KL (`all 7 actions` active in greedy mode, `10–20%` sustained rolling train, `8.0%` stochastic held-out eval in Run 8), and confirmed `missed_touch_penalty=0.05` causes penalty paralysis (`touch: 0/1,600`).
 
 ### Session 13 (2026-12-31) - Honest Status Update: Schemas, 100-Level Scaffold & React UI
+
 - **Committed (`aabc36b`):**
   - Completed all 6 application-level governance schemas in `virtual_environment/governance.py` (`BoundaryGuardSchema` 3D clamp & violation count, `FollowupSupervisorSchema` idle/reward/JSONL export, `SafetyAuditSchema` illegal-action guard & oscillation window, `FastGrowthEvaluatorSchema` velocity tracker, `ModularityCausalSchema` dependency graph + fixed adjacent `target_contact` check, and `WorldAccessSchema` reward feedback wiring). `tests/test_governance.py`: **16/16 passing**.
   - Added compact Levels 4–15 in `virtual_environment/foundation_worlds.py` (`tests/test_foundation_worlds.py`: **2/2 passing**).
@@ -352,6 +354,7 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - **Scope boundaries:** Worlds are lightweight 2D `8×8` pixel-grid scaffolds (not 3D physics); `SandboxedEnclave` is application-level Python code (not OS/VM containment); Docker image build/run, live Ollama NPC tests, and live browser QA of the React + FastAPI stack are still pending.
 
 ### Session 14 (2027-01-01) - Trustworthy Foundation, Action Routing & Monitoring Loop
+
 - **Removed Client-Controlled Certification & Enforced Reproducible Manifests:**
   - Added `virtual_environment/certification.py` (`verify_evaluation_manifest`, `VerifiedEvaluation`, `compute_file_sha256`): validates JSON structure, required reproducibility/schema fields, strictly disjoint `train`/`validation`/`eval` seed ranges, minimum eval episodes, finite score in `[0.0, 1.0]`, level match, existing checkpoint file, and SHA-256 checksum match.
   - Hardened `SandboxedEnclave` in `virtual_environment/governance.py`: legacy `certify_level_completion()` now raises `PermissionError`; promotion requires `certify_from_manifest()` or an authentic `VerifiedEvaluation` token.
@@ -374,6 +377,7 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - `tests/test_monitoring_loop.py`: **3/3 passed**
 
 ### Session 15 (2027-01-01) - Development Experiments & Live Dual-Branch Level 1 Run
+
 - **Implemented `virtual_environment/development_experiments.py` (unit tests 3/3 passing; 70/70 prior tests re-verified green first):**
   - `LineageTree` & `BranchNode`: deep-copied, weight-isolated PyTorch clones with `fork_dual_paths()` (`curriculum` vs `autonomous_decision`) and JSON lineage export.
   - `BranchEvaluator`: attribute-based scoring with hard minimum gates (`min_safety_compliance`, `min_eval_success`); failing branches are marked `"pruned"` with `prune_reason` and preserved for auditability.
@@ -389,6 +393,7 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - **Next engineering fix implied by this evidence:** decouple boundary-hit neutralization from spin-exploit counting, and avoid overriding unsafe actions into a single fixed action (`look_left`) that feeds the spin detector itself.
 
 ### Session 15 Follow-Up (2027-01-01) - Fixed Governance Lock-In Loop & Verified Re-Run
+
 - **Three surgical fixes in `virtual_environment/governance.py`:**
   1. Reset per-episode `safety_auditor` and `growth_evaluator` buffers in `WorldAccessSchema.reset()` (eliminating cross-episode state bleed while keeping `supervisor` as the cumulative flight recorder).
   2. Skip `SafetyAuditSchema` spin audit on steps already neutralized by `BoundaryGuardSchema`.
@@ -398,3 +403,21 @@ While Schemas 1 through 5 are **control and supervisory schemas** designed to re
   - After fixes 1–2 only: `safety_flags=2,819`, `overrides=3,466`, `look_left=46.7%`, `train_rate=0.0%`, `safety_compliance=0.63` → `pruned`.
   - After all 3 fixes: **`safety_flags=1` (−99.98%)**, `overrides=564` (`563` boundary + `1` spin), **`look_right=23.1%`**, **`train_rate=3.33%`** (matching unguided), `eval_rate=0.0%`, `safety_compliance=0.9999`, fitness `0.288444` → **`selected`** (vs unguided `branch_1`: `0.287391`).
 - **Tests verified:** `test_governance.py` (16/16), `test_certification.py` (11/11), `test_action_router.py` (3/3). Note: held-out Level 1 eval remains `0.0%` at 120 episodes—this proves governance no longer cripples training, not that Level 1 is mastered.
+
+### Session 16 (2027-01-01) - Unified Routing, Strengthened Manifests, Real-Evidence Monitor & 3-Seed Dual-Branch Study
+- **Unified Train/Eval Routing (`virtual_environment/trainer.py`):**
+  - `WorldTrainer.evaluate()` now routes through an isolated `_make_eval_router()` matching training mode (`governed` -> fresh `GovernedActionRouter`, `unguided` -> fresh `UnguidedActionRouter`), preventing eval from polluting training counters while enforcing identical routing rules and seeds.
+  - Added `eval_mode` and `eval_evidence` to `RunManifest`.
+- **Strengthened Experiment Manifests (`trainer.py`, `certification.py`):**
+  - `RunManifest` now records `level`, `model_config` (`network_class`, `num_parameters`, `goal_conditioned`, PPO/GAE hyperparameters), `initialization_seed`, `history`, `eval_mode`, `checkpoint_sha256`, and `trace_sha256`.
+  - `verify_evaluation_manifest()` now verifies `trace_sha256` against `interaction_trace.jsonl` and rejects tampered traces (`test_tampered_trace_file_fails_sha256_verification`).
+- **Deterministic Monitoring Baseline Connected to Real Evidence (`monitoring_loop.py`):**
+  - Explicitly labeled `DeterministicMonitorBaseline` (`monitor_kind="deterministic-rule-baseline"`, `is_learned_model=False`); kept `TinyMonitorModel` as a backward-compatible alias so nothing presents the rule baseline as a trained neural model.
+  - Added `run_monitoring_on_real_evidence()` and fixed missing-trace handling so legacy manifests without `interaction_trace.jsonl` report `trace_missing` + `stalled_sparse` instead of falsely flagging `penalty_paralysis`.
+  - Verified all 5 real saved manifests: `checkpoints/run_manifest.json`, `goal_conditioning_ablation/seed_7/{pixels_only,goal_conditioned}/run_manifest.json`, and `dual_branch_l1_fixed2/{curriculum_unguided,autonomous_governed}/run_manifest.json` (`verified=True`, `status="stalled_sparse"`, `governance_direction="tune_reward_or_exploration"`, `requires_verified_manifest=True`).
+- **Artifact-Only Branch Evaluation (`development_experiments.py`):**
+  - Added `BranchEvaluator.evaluate_branch_from_artifacts()` computing all attributes, `AffectiveStateVector`, and SHA-256 provenance strictly from verified `run_manifest.json` + `interaction_trace.jsonl` (zero manual scores). Prunes automatically if independent verification fails.
+- **Controlled 3-Seed Dual-Branch Level 1 Experiment (`seeds = [7, 19, 42]`, 60 eps/branch, 3m 43s CPU):**
+  - `unguided`: train `10.0% ± 3.3%`, eval `0.0% ± 0.0%`, steps `3,732.7 ± 60.9`, wall time `28.41 ± 3.51 s`, throughput `132.7 ± 16.2 steps/s`, safety compliance `1.000 ± 0.000`, boundary interceptions `0`, safety flags `0`, exploration `0.813 ± 0.032`, fitness `0.2958 ± 0.0063`, wins `2/3` (seeds 19, 42).
+  - `governed`: train `13.3% ± 3.3%`, eval `0.0% ± 0.0%`, steps `3,694.0 ± 15.6`, wall time `37.06 ± 1.88 s` (+30.4% overhead), throughput `99.9 ± 5.4 steps/s`, safety compliance `1.000 ± 0.000`, boundary interceptions `248.3 ± 26.7`, safety flags `0`, overrides `248.3 ± 26.7`, exploration `0.790 ± 0.018`, fitness `0.2936 ± 0.0023`, wins `1/3` (seed 7).
+  - All `6/6` branches verified (`verified_source=True`, `action_mode == eval_mode`, 64-char checkpoint/trace SHA-256 hashes). Held-out greedy Level 1 eval remains `0.0%` on both modes at 60 episodes; no mastery is claimed.

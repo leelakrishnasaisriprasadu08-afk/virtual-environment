@@ -183,3 +183,13 @@ These works motivate specific design choices; none establishes that a model can 
 The current scenes and synthetic classifier data are too small to support claims about general intelligence, human-like development, or real-world competence. A simulated reward can be incomplete, and an agent can exploit it without learning the intended behavior. Model-driven characters can introduce inconsistent experiences. Training from scratch, particularly for natural language, may require far more compute and learning signal than this project has demonstrated.
 
 State claims narrowly: name the learner, environment, training signal, task distribution, baselines, compute, and evaluation scope. Report failures and untested capabilities. Keep users in control of data use and do not treat simulated experience as automatically valid or safe training data.
+
+## Verified Experimental Integrity & 3-Seed Comparison (2027-01-01)
+
+- **Trustworthy foundation:** `virtual_environment/certification.py` enforces manifest-backed promotion (disjoint seeds, schema versions, checkpoint + trace SHA-256 verification) and blocks direct score certification. `virtual_environment/governance.py` declares `application-level-python-wrapper` (`os_sandbox_active=False`) and neutralizes out-of-bounds actions cleanly.
+- **Unified routing & manifests:** `WorldTrainer` routes both training and evaluation through matching `ActionRouter` instances (`unguided` vs `governed`, isolated eval router) and writes `level`, `model_config`, `initialization_seed`, `history`, `eval_mode`, `checkpoint_sha256`, and `trace_sha256`.
+- **Monitoring baseline:** `DeterministicMonitorBaseline` (`is_learned_model=False`, alias `TinyMonitorModel`) independently verifies real manifests & JSONL traces without claiming to be a learned model.
+- **Artifact-only branch evaluation & 3-seed Level 1 comparison (`seeds=[7, 19, 42]`, 60 eps/branch, CPU):**
+  - `unguided`: train `10.0% ± 3.3%`, held-out eval `0.0%`, `28.41s` (`132.7 steps/s`), `0` safety flags, fitness `0.2958 ± 0.0063`, `2/3` wins.
+  - `governed`: train `13.3% ± 3.3%`, held-out eval `0.0%`, `37.06s` (`99.9 steps/s`, +30.4% overhead), `248.3` boundary interceptions, `0` safety flags, fitness `0.2936 ± 0.0023`, `1/3` wins.
+  - Held-out greedy Level 1 mastery remains **`0.0%`** on both modes at 60 episodes.
